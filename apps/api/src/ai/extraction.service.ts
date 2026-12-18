@@ -82,6 +82,7 @@ export class ExtractionService {
   }
 
   async extractAllPending(): Promise<number> {
+    await this.releaseStaleProcessing();
     const docs = await this.db.query<DocumentRow>(
       `SELECT d.*, c.source_code FROM core.documents d JOIN core.contracts c ON c.id = d.contract_id
         WHERE NOT EXISTS (SELECT 1 FROM core.ai_extractions x WHERE x.contract_id = d.contract_id AND x.content_hash = d.content_hash
@@ -91,6 +92,16 @@ export class ExtractionService {
     );
     for (const doc of docs) await this.extractDocument(doc, null);
     return docs.length;
+  }
+
+  /** A crash mid-call would leave PROCESSING forever and block dedup; such rows are released as FAILED. */
+  async releaseStaleProcessing(maxAgeMinutes = 15): Promise<number> {
+    const rows = await this.db.query<{ id: string }>(
+      `UPDATE core.ai_extractions SET status = 'FAILED', error_message = 'STALE_PROCESSING: worker did not finish', completed_at = now()
+        WHERE status = 'PROCESSING' AND created_at < now() - make_interval(mins => $1) RETURNING id`,
+      [maxAgeMinutes],
+    );
+    return rows.length;
   }
 
   private async extractDocument(doc: DocumentRow, actorId: string | null): Promise<ExtractionOutcome> {
@@ -200,6 +211,8 @@ export class ExtractionService {
       if (!extraction) throw new NotFoundException('Extraction not found');
       if (extraction.status !== 'PENDING_REVIEW') throw new ConflictException(`Extraction is ${extraction.status}, not pending review`);
 
+      // Legal events change the contract: serialise with ingestion and audits of the same contract.
+      await client.query('SELECT 1 FROM core.contract_balances WHERE contract_id = $1 FOR UPDATE', [extraction.contract_id]);
       const indexes = [...new Set(command.approvedIndexes)].sort((a, b) => a - b);
       if (command.decision === 'APPROVE') {
         if (indexes.length === 0) throw new BadRequestException('Approve requires at least one proposal index');

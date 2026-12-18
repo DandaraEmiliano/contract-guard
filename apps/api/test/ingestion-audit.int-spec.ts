@@ -130,6 +130,21 @@ describe('ingestion + ledger + audit (PostgreSQL)', () => {
     expect(count?.n).toBe('3');
   });
 
+  it('runs ingestion and audits of the same contract concurrently without deadlocks or torn reads', async () => {
+    await ingestion.run();
+    const id = await idOf('CT-2002');
+    await db.query("INSERT INTO source.tb_faturas_sap VALUES ('5400000006', 'CT-2002', NULL, 'FATURA', '2025-12-15', 10, 95, 950.00)");
+    await Promise.all([ingestion.run(), audit.runForContract(id, 't1'), audit.runForContract(id, 't2'), ingestion.run(), audit.runForContract(id, 't3')]);
+    const final = await audit.runForContract(id, 'final');
+    expect(final.created + final.unchanged).toBe(3);
+    expect((await openFindings('CT-2002')).map((f) => [f.rule_code, f.difference_amount])).toEqual([
+      ['CEILING_EXCEEDED', '7450.00'],
+      ['UNREFERENCED_INVOICE', null],
+      ['UNREFERENCED_INVOICE', null],
+    ]);
+    expect(await ledger.consumed(id)).toEqual({ consumed: '67450.00', entryCount: 5 });
+  });
+
   it('resolves findings when late data arrives (invoice issued before its bulletin)', async () => {
     await ingestion.run();
     await auditAll();

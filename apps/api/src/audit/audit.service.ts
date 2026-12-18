@@ -53,6 +53,9 @@ export class AuditService {
     return this.db.transaction(async (client) => {
       // Serialises audits of the same contract; different contracts run in parallel.
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 7310002))', [contractId]);
+      // Shares the ingestion lock: waits for an in-flight ingestion of this contract and blocks a new
+      // one until the audit commits, so all reads below see one consistent version of the contract.
+      await client.query('SELECT 1 FROM core.contract_balances WHERE contract_id = $1 FOR SHARE', [contractId]);
       const input = await this.contracts.loadAuditInput(client, contractId);
       if (!input) throw new NotFoundException('Contract not found');
 
