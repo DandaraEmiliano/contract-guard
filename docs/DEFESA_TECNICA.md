@@ -81,7 +81,7 @@ Num cookie `httpOnly`, `SameSite=Strict`. O navegador nunca chama a API diretame
 ## Operação e limites
 
 **O que você não validou?**
-Não validei o build Docker no meu ambiente (registry bloqueado; o CI constrói as imagens), chamadas reais ao Gemini (sem credenciais) e custos reais de nuvem. Isso está escrito no README e no PROMPTS.md.
+Não subi o stack completo com `docker compose` (as imagens são construídas no CI, mas o registry estava bloqueado no meu ambiente), não fiz chamadas reais ao Gemini (sem credenciais) e não medi custos reais de nuvem. Isso está escrito no README e no PROMPTS.md.
 
 **O que faria primeiro em produção?**
 Integraria o IdP corporativo, avaliaria a extração do Gemini sobre documentos anotados antes de escalar, usaria *context caching* no Q&A, faria RLS por Regional como segunda barreira e particionaria o job por contrato.

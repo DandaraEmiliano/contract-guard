@@ -38,13 +38,15 @@ Registro porque mostram que os testes pegaram erros reais, e não só confirmara
 
 Comandos executados no ambiente da sessão; os números são os que os comandos imprimiram:
 
-- `npm test -w apps/api`: **59 testes unitários** e **52 de integração/e2e** passando contra PostgreSQL 16. A suíte de integração foi repetida 3 vezes sem falha intermitente.
+- `npm test -w apps/api`: **59 testes unitários** e **53 de integração/e2e** passando contra PostgreSQL 16. A suíte de integração foi repetida 3 vezes sem falha intermitente.
 - `jest --coverage` (excluindo CLIs, `main.ts` e jobs): 90,61% das instruções, 75,62% dos branches, 91,83% das linhas.
 - `npm run lint`, `npm run typecheck`, `npm run build` (API e web) sem erros; `npm run db:seed`/`db:reset` executando o pipeline completo.
 - Fluxos do cockpit em Chrome headless: login, dashboard, workspace da exceção, streaming da minuta (5–6 s), aprovação jurídica com reprocessamento e Q&A.
 - Contagem de páginas de ARCHITECTURE.md (3) e DECISIONS.md (2), convertendo para PDF A4 com fonte de 11 pt.
 
-Não executado: `docker build`/`compose` (registry bloqueado no ambiente da sessão) e chamadas reais ao Gemini (sem credenciais).
+- GitHub Actions verde no `main`: lint, typecheck, testes unitários e de integração com PostgreSQL, build e construção das imagens Docker `api` e `web`.
+
+Não executado: `docker compose up` completo (registry bloqueado no ambiente da sessão) e chamadas reais ao Gemini (sem credenciais).
 
 ## 5. Ajustes manuais
 

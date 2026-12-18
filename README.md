@@ -98,13 +98,13 @@ Os cenários que dependem de **texto jurídico** só mudam a auditoria após a r
 
 Executado de fato no ambiente de desenvolvimento:
 
-- 111 testes Jest passando: 59 unitários e 52 de integração/e2e contra PostgreSQL 16 real. A suíte de integração foi repetida 3 vezes seguidas, sem falhas intermitentes.
+- 112 testes Jest passando: 59 unitários e 53 de integração/e2e contra PostgreSQL 16 real. A suíte de integração foi repetida 3 vezes seguidas, sem falhas intermitentes.
 - Cobertura medida com `jest --coverage`, excluindo CLIs, `main.ts` e jobs: **90,61% das instruções, 75,62% dos branches, 91,83% das linhas**. O adapter real do Gemini não é coberto, porque não houve chamada real.
 - `lint`, `typecheck` e `build` da API e do web; seed completo; fluxos do cockpit (login, dashboard, workspace, streaming da minuta, aprovação jurídica, Q&A) exercitados em Chrome headless.
 
 Não validado aqui:
 
-- `docker build`/`docker compose up`: o registry do Docker Hub estava bloqueado no meu ambiente. O workflow de CI constrói as duas imagens.
+- `docker compose up` completo: o registry do Docker Hub estava bloqueado no ambiente de desenvolvimento. As duas imagens (`api` e `web`) foram construídas com sucesso no GitHub Actions, mas não subi o stack em containers.
 - Chamadas reais ao Vertex AI/Gemini: não havia credenciais. O adapter segue a API do SDK `@google/genai` e está isolado atrás da mesma porta do mock.
 - Nenhum custo de nuvem foi medido; o FinOps é uma estimativa com premissas explícitas.
 
