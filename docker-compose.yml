@@ -1,0 +1,66 @@
+# Local stack: PostgreSQL + one-shot setup (migrations, demo users, fixtures,
+# ingestion, audit, mock AI extraction) + API + web cockpit.
+#   docker compose up --build      -> http://localhost:3000
+# Works offline with AI_PROVIDER=mock (default). See README for Gemini.
+
+x-api-env: &api-env
+  NODE_ENV: production
+  DATABASE_URL: postgres://contract_guard:contract_guard@db:5432/contract_guard
+  JWT_SECRET: ${JWT_SECRET:-local-compose-secret-change-me-32chars}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  CORS_ORIGIN: http://localhost:3000
+  AI_PROVIDER: ${AI_PROVIDER:-mock}
+  MOCK_AI_LATENCY_MIN_MS: ${MOCK_AI_LATENCY_MIN_MS:-5000}
+  MOCK_AI_LATENCY_MAX_MS: ${MOCK_AI_LATENCY_MAX_MS:-6000}
+  GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
+  GOOGLE_CLOUD_LOCATION: ${GOOGLE_CLOUD_LOCATION:-us-central1}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: contract_guard
+      POSTGRES_PASSWORD: contract_guard
+      POSTGRES_DB: contract_guard
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U contract_guard -d contract_guard"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  setup:
+    build: { context: ., target: api }
+    command: ["node", "apps/api/dist/database/cli/seed.js", "--reset-source"]
+    environment:
+      <<: *api-env
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-ContractGuard@2026}
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    build: { context: ., target: api }
+    environment: *api-env
+    ports: ["3001:3001"]
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  web:
+    build: { context: ., target: web }
+    environment:
+      API_INTERNAL_URL: http://api:3001
+    ports: ["3000:3000"]
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:
