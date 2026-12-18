@@ -43,6 +43,13 @@ describe('security: authentication, RBAC and strict Regional isolation (HTTP)', 
       await t.http().get('/contracts').set('Authorization', `Bearer ${forged}`).expect(401);
     });
 
+    it('sends baseline security headers and hides the framework', async () => {
+      const res = await t.http().get('/health').expect(200);
+      expect(res.headers['x-content-type-options']).toBe('nosniff');
+      expect(res.headers['x-frame-options']).toBe('DENY');
+      expect(res.headers['x-powered-by']).toBeUndefined();
+    });
+
     it('propagates or creates a correlation id', async () => {
       const res = await t.http().get('/health').set('x-correlation-id', 'corr-12345678').expect(200);
       expect(res.headers['x-correlation-id']).toBe('corr-12345678');
