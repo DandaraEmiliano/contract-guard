@@ -162,7 +162,11 @@ export class ExtractionService {
 
   async listForContract(contractId: string) {
     const rows = await this.db.query<ExtractionRow & { file_name: string; doc_type: string; source_ref: string; content: string }>(
-      `SELECT x.*, d.file_name, d.doc_type, d.source_ref, d.content FROM core.ai_extractions x JOIN core.documents d ON d.id = x.document_id
+      `SELECT x.*, d.file_name, d.doc_type, d.source_ref, d.content,
+              CASE WHEN r.id IS NULL THEN NULL ELSE json_build_object('decision', r.decision, 'approvedIndexes', r.approved_indexes,
+                'comment', r.comment, 'reviewedBy', u.display_name, 'reviewedAt', r.reviewed_at) END AS review
+         FROM core.ai_extractions x JOIN core.documents d ON d.id = x.document_id
+         LEFT JOIN core.extraction_reviews r ON r.extraction_id = x.id LEFT JOIN core.users u ON u.id = r.reviewed_by
         WHERE x.contract_id = $1 ORDER BY x.created_at DESC`,
       [contractId],
     );
