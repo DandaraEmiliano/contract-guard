@@ -114,7 +114,7 @@ export class ContractsService {
       state: serializeState(state),
       entries: [
         { id: 'original', kind: 'ORIGINAL', version: 1, effectiveFrom: contract.startDate, effectiveTo: contract.originalEndDate,
-          description: `Instrumento original: teto R$ ${toCurrencyString(contract.initialCeiling)}`, appliedAtCompetence: true,
+          description: `Instrumento original: teto ${brl(toCurrencyString(contract.initialCeiling))}`, appliedAtCompetence: true,
           superseded: false, origin: 'SOURCE_MASTER', evidenceQuote: null, sourceRef: 'source.tb_contratos_mestre' },
         ...history.map((e) => ({
           id: e.id,
@@ -166,16 +166,23 @@ export class ContractsService {
   }
 }
 
+const br = (iso: string | null) => (iso ? iso.split('-').reverse().join('/') : '—');
+const brl = (amount: string | null) => {
+  if (!amount) return '—';
+  const [int = '0', dec = '00'] = amount.split('.');
+  return `R$ ${int.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${dec.padEnd(2, '0').slice(0, 2)}`;
+};
+
 function describeEvent(type: string, from: string, to: string | null, newEnd: string | null, amount: string | null): string {
   switch (type) {
     case 'FINANCIAL_AMENDMENT':
-      return `Aditivo financeiro de R$ ${amount} a partir de ${from}`;
+      return `Aditivo financeiro de ${brl(amount)} a partir de ${br(from)}`;
     case 'TERM_EXTENSION':
-      return `Prorrogação de prazo até ${newEnd} (sem alteração de teto)`;
+      return `Prorrogação de prazo até ${br(newEnd)} (sem alteração de teto)`;
     case 'SUSPENSION':
-      return `Suspensão de ${from} a ${to}`;
+      return `Suspensão de ${br(from)} a ${br(to)}`;
     case 'EARLY_TERMINATION':
-      return `Encerramento antecipado com data de corte ${from}`;
+      return `Encerramento antecipado com data de corte ${br(from)}`;
     default:
       return type;
   }
