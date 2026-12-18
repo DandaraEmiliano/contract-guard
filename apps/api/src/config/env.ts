@@ -17,6 +17,7 @@ const envSchema = z
     AI_BACKOFF_BASE_MS: z.coerce.number().int().min(0).default(500),
     AI_MAX_INPUT_TOKENS: z.coerce.number().int().positive().default(12000),
     AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(2048),
+    AI_MAX_INTERACTIONS_PER_USER_HOUR: z.coerce.number().int().positive().default(60),
     MOCK_AI_LATENCY_MIN_MS: z.coerce.number().int().min(0).default(5000),
     MOCK_AI_LATENCY_MAX_MS: z.coerce.number().int().min(0).default(6000),
 

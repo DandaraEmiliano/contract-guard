@@ -103,6 +103,20 @@ describe('AI governance: extraction, human review, resilience and streaming (HTT
     expect(t.llm.calls).toBe(4);
   });
 
+  it('releases extractions stuck in PROCESSING so a crashed worker cannot block reprocessing', async () => {
+    const id = await t.contractId('CT-1002');
+    const [doc] = await t.db.query<{ id: string; content_hash: string }>('SELECT id, content_hash FROM core.documents WHERE contract_id = $1 LIMIT 1', [id]);
+    await t.db.query(
+      `INSERT INTO core.ai_extractions (document_id, contract_id, content_hash, prompt_version, provider, model, status, created_at)
+       VALUES ($1, $2, $3, 'legal-extraction@v1', 'mock', 'x', 'PROCESSING', now() - interval '1 hour')`,
+      [doc!.id, id, doc!.content_hash],
+    );
+    const { ExtractionService } = await import('../src/ai/extraction.service');
+    await t.app.get(ExtractionService).extractAllPending();
+    const statuses = (await t.db.query<{ status: string }>('SELECT status FROM core.ai_extractions WHERE document_id = $1 ORDER BY created_at', [doc!.id])).map((r) => r.status);
+    expect(statuses).toEqual(['FAILED', 'PENDING_REVIEW']);
+  });
+
   describe('Gemini failures', () => {
     it('retries transient errors with backoff and records attempts', async () => {
       const id = await t.contractId('CT-1002');
@@ -171,6 +185,16 @@ describe('AI governance: extraction, human review, resilience and streaming (HTT
       expect(last?.data.message).toContain('dados financeiros não foram afetados');
       const [row] = await t.db.query<{ status: string }>('SELECT status FROM core.ai_interactions');
       expect(row?.status).toBe('FAILED');
+    });
+
+    it('enforces the per-user hourly AI budget without affecting deterministic endpoints', async () => {
+      const id = await t.contractId('CT-1001');
+      const h = await as(USERS.sulAuditor);
+      for (let i = 0; i < 5; i++) await t.http().post(`/contracts/${id}/ask`).set(h).send({ question: `Pergunta ${i} sobre o saldo` }).expect(200);
+      await t.http().post(`/contracts/${id}/ask`).set(h).send({ question: 'Mais uma pergunta' }).expect(429);
+      await t.http().get(`/contracts/${id}`).set(h).expect(200);
+      // Budget is per user: another auditor of the same Regional is unaffected.
+      await t.http().post(`/contracts/${id}/ask`).set(await as(USERS.sulLegal)).send({ question: 'Qual a vigência?' }).expect(200);
     });
 
     it('serves deterministic data immediately while a slow AI stream is in flight', async () => {

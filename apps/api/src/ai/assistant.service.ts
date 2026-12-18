@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { HttpException, HttpStatus, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { AuthenticatedUser } from '../auth/auth.types';
 import { APP_ENV, AppEnv } from '../config/env';
@@ -109,6 +109,14 @@ export class AssistantService {
     spec: { contractId: string; findingId: string | null; kind: 'QUESTION' | 'NOTIFICATION_DRAFT'; promptVersion: string; input: string; request: Omit<LlmRequest, 'signal'> },
     clientSignal?: AbortSignal,
   ): Promise<AsyncIterable<AssistantEvent>> {
+    const [usage] = await this.db.query<{ n: string }>(
+      "SELECT count(*) AS n FROM core.ai_interactions WHERE requested_by = $1 AND created_at > now() - interval '1 hour'",
+      [user.id],
+    );
+    if (Number(usage?.n ?? 0) >= this.env.AI_MAX_INTERACTIONS_PER_USER_HOUR) {
+      // Cost guardrail: bounds generative spend per user; deterministic endpoints are not affected.
+      throw new HttpException('Limite horário de uso do assistente atingido. Os dados determinísticos seguem disponíveis.', HttpStatus.TOO_MANY_REQUESTS);
+    }
     const inputTokens = estimateTokens(spec.request.system + spec.request.prompt);
     const [row] = await this.db.query<{ id: string }>(
       `INSERT INTO core.ai_interactions (contract_id, finding_id, kind, prompt_version, provider, input_text, status, input_tokens, requested_by)
