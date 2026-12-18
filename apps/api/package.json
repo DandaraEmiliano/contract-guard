@@ -13,7 +13,8 @@
     "test": "jest --selectProjects unit && jest --selectProjects integration --runInBand",
     "test:unit": "jest --selectProjects unit",
     "test:integration": "jest --selectProjects integration --runInBand",
-    "job:ingest": "node dist/jobs/ingest.js"
+    "job:ingest": "node dist/jobs/ingest.js",
+    "db:reset": "node dist/database/cli/seed.js --reset-all"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",
