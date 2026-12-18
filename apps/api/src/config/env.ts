@@ -21,7 +21,7 @@ const envSchema = z
     MOCK_AI_LATENCY_MIN_MS: z.coerce.number().int().min(0).default(5000),
     MOCK_AI_LATENCY_MAX_MS: z.coerce.number().int().min(0).default(6000),
 
-    GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+    GEMINI_MODEL: z.string().default('gemini-3.8-flash'),
     GEMINI_API_KEY: z.string().optional(),
     GOOGLE_CLOUD_PROJECT: z.string().optional(),
     GOOGLE_CLOUD_LOCATION: z.string().default('us-central1'),
