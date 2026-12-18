@@ -49,4 +49,4 @@ Relaciono cada requisito do PDF (e as regras implícitas que identifiquei nas ta
 | B6 | Validação de input / IDOR | zod + `ParseUUIDPipe` | E `rejects malformed ids, dates and payloads with 400…` |
 | D1 | ARCHITECTURE.md ≤ 3 páginas, DECISIONS.md ≤ 2 páginas | Raiz do repositório | Conferido em PDF A4 de 11 pt |
 | D2 | PROMPTS.md | Raiz | — |
-| D3 | CI, Docker, migrations, seeds, docs de API | `.github/workflows/ci.yml`, `Dockerfile`, `docker-compose.yml`, `db/`, `/docs` + `docs/openapi.json` | CI no GitHub Actions |
+| D3 | CI, Docker, migrations, seeds, docs de API | `.github/workflows/ci.yml`, `Dockerfile`, `docker-compose.yml`, `db/`, `/docs` + `docs/openapi.json` | CI no GitHub Actions, incluindo o smoke test do compose (`scripts/compose-smoke.sh`) |

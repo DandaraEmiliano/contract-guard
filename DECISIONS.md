@@ -18,6 +18,8 @@ Formato: **problema → alternativas → escolha e motivo → trade-off aceito �
 
 ## Premissas financeiras (não definidas no PDF; todas configuráveis ou isoladas)
 
+Decidi adotar as premissas abaixo como regras do projeto. A proposta veio do desenvolvimento assistido por IA (ver PROMPTS.md).
+
 | Tema | Premissa adotada | Impacto |
 |---|---|---|
 | Preço com vigências sobrepostas / `dt_fim` NULL | Vale `valid_from` mais recente ≤ competência; empate por `nr_aditivo` e depois por `id_seq` | Resolução total e determinística |

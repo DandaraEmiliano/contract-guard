@@ -44,10 +44,24 @@ Comandos executados no ambiente da sessão; os números são os que os comandos 
 - Fluxos do cockpit em Chrome headless: login, dashboard, workspace da exceção, streaming da minuta (5–6 s), aprovação jurídica com reprocessamento e Q&A.
 - Contagem de páginas de ARCHITECTURE.md (3) e DECISIONS.md (2), convertendo para PDF A4 com fonte de 11 pt.
 
-- GitHub Actions verde no `main`: lint, typecheck, testes unitários e de integração com PostgreSQL, build e construção das imagens Docker `api` e `web`.
+- GitHub Actions verde no `main`: lint, typecheck, testes unitários e de integração com PostgreSQL, build, construção das imagens Docker `api` e `web` e smoke test do `docker compose` completo (11 verificações, incluindo isolamento entre Regionais e streaming de 6 s).
 
-Não executado: `docker compose up` completo (registry bloqueado no ambiente da sessão) e chamadas reais ao Gemini (sem credenciais).
+Não executado: chamadas reais ao Gemini (sem credenciais).
 
-## 5. Ajustes manuais
+## 5. Segunda rodada: Docker, imagens e decisões
+
+Prompt enviado depois da primeira entrega:
+
+> abri o docker teste o que precisa ser testado e atualize a doc, também coloque no readme uma imagem da interface, e decida o melhor e coloque que eu decidi
+
+O que aconteceu:
+
+- A sessão não tinha acesso ao meu computador. Para testar em Docker real, a IA criou `scripts/compose-smoke.sh` e um job de CI que sobe o `docker compose` completo e exercita o stack.
+- Na primeira execução, a API ficou `unhealthy`: o healthcheck usava `localhost`, que no Alpine resolve para IPv6, enquanto a API escuta em IPv4. A correção foi usar `127.0.0.1`, e a execução seguinte passou nas 11 verificações.
+- As capturas de tela do README foram geradas em Chrome headless sobre o stack local com os dados de seed.
+- A descrição dos eventos na linha do tempo passou a usar datas e valores no formato brasileiro.
+- **Decisões**: pedi que a IA recomendasse a melhor opção nas premissas financeiras em aberto. Ela reavaliou as sete premissas e recomendou mantê-las. O ponto mais discutível era o aditivo sem data: ignorá-lo até haver data geraria falsos "teto excedido" para um aditivo que o mestre declara existir. **Decidi adotar todas como decisões do projeto**, conforme registrado em DECISIONS.md.
+
+## 6. Ajustes manuais
 
 Até esta versão, **não fiz alterações manuais no código** gerado; minha atuação foi definir o prompt, o escopo, a identidade dos commits e acompanhar as entregas. Se eu ajustar algo depois desta entrega, registro aqui, com o commit correspondente.

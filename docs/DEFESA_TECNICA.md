@@ -81,7 +81,7 @@ Num cookie `httpOnly`, `SameSite=Strict`. O navegador nunca chama a API diretame
 ## Operação e limites
 
 **O que você não validou?**
-Não subi o stack completo com `docker compose` (as imagens são construídas no CI, mas o registry estava bloqueado no meu ambiente), não fiz chamadas reais ao Gemini (sem credenciais) e não medi custos reais de nuvem. Isso está escrito no README e no PROMPTS.md.
+Não fiz chamadas reais ao Gemini (sem credenciais) e não medi custos reais de nuvem. O `docker compose` completo é validado no CI pelo `scripts/compose-smoke.sh`, que inclusive pegou um bug de healthcheck com IPv6 no Alpine. Isso está escrito no README e no PROMPTS.md.
 
 **O que faria primeiro em produção?**
 Integraria o IdP corporativo, avaliaria a extração do Gemini sobre documentos anotados antes de escalar, usaria *context caching* no Q&A, faria RLS por Regional como segunda barreira e particionaria o job por contrato.
