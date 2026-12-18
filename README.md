@@ -2,6 +2,19 @@
 
 Plataforma de auditoria de medições operacionais e faturas SAP contra contratos corporativos vivos. Inclui as Trilhas A (backend) e B (full stack) do desafio.
 
+![Visão geral da auditoria](docs/images/dashboard.png)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/finding-workspace.png" alt="Workspace da exceção: memória de cálculo, cláusula literal e minuta gerada por IA"></td>
+    <td width="50%"><img src="docs/images/contract-timeline.png" alt="Linha do tempo jurídica com a versão vigente na competência"></td>
+  </tr>
+  <tr>
+    <td><sub>Workspace da exceção: memória de cálculo determinística, cláusula literal e minuta da IA em streaming.</sub></td>
+    <td><sub>Linha do tempo jurídica: versão vigente na competência e suspensão aprovada por humano a partir da extração da IA.</sub></td>
+  </tr>
+</table>
+
 ## O problema que resolvi
 
 Um contrato muda ao longo da vida por eventos jurídicos não lineares: aditivos de preço parciais e retroativos, prorrogações sem verba, suspensões, encerramento antecipado com faturamento residual e estornos. As cinco tabelas de origem não ajudam: trazem datas em texto, aditivos em colunas fixas, prorrogação sobrescrita, LPU sem chave e com vigências abertas, SAP sem chave de linha e estornos positivos, e cláusulas críticas só em texto livre. Meu objetivo foi responder, de forma **determinística, explicável e auditável**, quanto era devido por cada cobrança, sob qual versão do contrato e por quê. A IA entra apenas como apoio de interpretação, sem autoridade sobre dinheiro.
@@ -29,6 +42,8 @@ O serviço `setup` aplica as migrations, cria os usuários de demonstração, ca
 
 - Cockpit: http://localhost:3000
 - API + Swagger: http://localhost:3001/docs (OpenAPI exportado em [docs/openapi.json](docs/openapi.json))
+
+Para conferir o stack em containers, rode `./scripts/compose-smoke.sh` (bash; macOS/Linux ou WSL). Ele sobe o compose e verifica 11 pontos: saúde da API, setup concluído, login, isolamento entre Regionais, saldo do ledger, exceções determinísticas, extrações pendentes de revisão, streaming do Q&A com a latência simulada, cockpit e Swagger. `KEEP_STACK=0` derruba o stack no final.
 
 ### Opção 2 — Local (Node 22 + PostgreSQL 16)
 
@@ -101,10 +116,10 @@ Executado de fato no ambiente de desenvolvimento:
 - 112 testes Jest passando: 59 unitários e 53 de integração/e2e contra PostgreSQL 16 real. A suíte de integração foi repetida 3 vezes seguidas, sem falhas intermitentes.
 - Cobertura medida com `jest --coverage`, excluindo CLIs, `main.ts` e jobs: **90,61% das instruções, 75,62% dos branches, 91,83% das linhas**. O adapter real do Gemini não é coberto, porque não houve chamada real.
 - `lint`, `typecheck` e `build` da API e do web; seed completo; fluxos do cockpit (login, dashboard, workspace, streaming da minuta, aprovação jurídica, Q&A) exercitados em Chrome headless.
+- **Docker Compose de ponta a ponta no GitHub Actions** (job `Docker Compose smoke test`): o stack sobe do zero e as 11 verificações do `scripts/compose-smoke.sh` passam. O Q&A em streaming levou 6 s com a latência simulada. Esse teste encontrou um bug real: o healthcheck usava `localhost`, que no Alpine resolve para IPv6 enquanto a API escuta em IPv4. Corrigi usando `127.0.0.1`.
 
 Não validado aqui:
 
-- `docker compose up` completo: o registry do Docker Hub estava bloqueado no ambiente de desenvolvimento. As duas imagens (`api` e `web`) foram construídas com sucesso no GitHub Actions, mas não subi o stack em containers.
 - Chamadas reais ao Vertex AI/Gemini: não havia credenciais. O adapter segue a API do SDK `@google/genai` e está isolado atrás da mesma porta do mock.
 - Nenhum custo de nuvem foi medido; o FinOps é uma estimativa com premissas explícitas.
 
