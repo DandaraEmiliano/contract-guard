@@ -84,3 +84,13 @@ describe('resolveContractState', () => {
     expect(resolveContractState(base, [], '2024-12-31').status).toBe('NOT_STARTED');
   });
 });
+
+describe('resolveUnitPrice previous version', () => {
+  it('finds the pre-adjustment price even when upstream closed its window', () => {
+    const closed = price({ sourceSeq: 30, unitPrice: money(95), validFrom: '2024-07-01', validTo: '2025-07-31' });
+    const adjusted = price({ sourceSeq: 31, unitPrice: money('99.75'), validFrom: '2025-08-01', amendmentNumber: 1 });
+    const result = resolveUnitPrice([closed, adjusted], 'ITEM', '2025-08-12');
+    expect(result?.candidates.map((c) => c.sourceSeq)).toEqual([31]);
+    expect(result?.superseded?.sourceSeq).toBe(30);
+  });
+});

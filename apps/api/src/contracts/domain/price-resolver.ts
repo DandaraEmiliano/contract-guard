@@ -3,7 +3,10 @@ import { PriceEntry } from './types';
 
 export interface PriceResolution {
   applied: PriceEntry;
-  /** Entry that would apply if `applied` did not exist (used to classify retroactive adjustments). */
+  /**
+   * Price version immediately before `applied` for this item (ignoring valid_to),
+   * i.e. what was charged before the adjustment. Used to classify retroactive adjustments.
+   */
   superseded: PriceEntry | null;
   /** All entries whose validity window contains the competence date, in precedence order. */
   candidates: PriceEntry[];
@@ -36,5 +39,9 @@ export function resolveUnitPrice(
     .sort(precedence);
   const applied = candidates[0];
   if (!applied) return null;
-  return { applied, superseded: candidates[1] ?? null, candidates, rule: PRICE_RESOLUTION_RULE };
+  const history = entries
+    .filter((e) => e.serviceItemCode === serviceItemCode && e.validFrom <= competence)
+    .sort(precedence);
+  const superseded = history[history.indexOf(applied) + 1] ?? null;
+  return { applied, superseded, candidates, rule: PRICE_RESOLUTION_RULE };
 }
