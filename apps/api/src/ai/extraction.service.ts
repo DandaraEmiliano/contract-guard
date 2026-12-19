@@ -6,7 +6,7 @@ import { APP_ENV, AppEnv } from '../config/env';
 import { ContractsRepository } from '../contracts/contracts.repository';
 import { DatabaseService } from '../database/database.service';
 import { addDays } from '../shared/dates';
-import { DiscardedProposal, InvalidAiResponseError, duplicateOf, LegalEventProposal, detectPromptInjection, validateExtraction } from './extraction-validator';
+import { DiscardedProposal, InvalidAiResponseError, duplicateOf, LegalEventProposal, detectPromptInjection, validateExtraction, masterCandidates, sameLegalEffect } from './extraction-validator';
 import { LEGAL_EXTRACTION_SYSTEM, PROMPT_VERSIONS, legalExtractionPrompt } from './prompts';
 import { LLM_PROVIDER, LlmError, LlmProvider } from './providers/llm-provider';
 import { RetryExhaustedError, withRetry } from './resilience';
@@ -48,6 +48,7 @@ export interface ReviewCommand {
   decision: 'APPROVE' | 'REJECT';
   approvedIndexes: number[];
   comment?: string | undefined;
+  resolutions?: { index: number; masterEventId: string | null }[] | undefined;
 }
 
 /** Rough token estimate (chars/4) used to refuse oversized inputs before paying for them. */
@@ -145,9 +146,9 @@ export class ExtractionService {
       const status = value.validation.proposals.length > 0 ? 'PENDING_REVIEW' : 'NO_CHANGES';
       await this.db.query(
         `UPDATE core.ai_extractions SET status = $2, proposals = $3, discarded_proposals = $4, input_tokens = COALESCE($5, input_tokens),
-           output_tokens = $6, attempts = $7, latency_ms = $8, completed_at = now() WHERE id = $1`,
+           output_tokens = $6, attempts = $7, latency_ms = $8, completed_at = $9 WHERE id = $1`,
         [extractionId, status, JSON.stringify(value.validation.proposals), JSON.stringify(value.validation.discarded),
-          value.result.inputTokens, value.result.outputTokens, attempts, Date.now() - started],
+          value.result.inputTokens, value.result.outputTokens, attempts, Date.now() - started, new Date()],
       );
       await this.auditLog.record({
         actorId, action: 'AI_EXTRACTION_COMPLETED', entityType: 'ai_extraction', entityId: extractionId,
@@ -183,9 +184,20 @@ export class ExtractionService {
     );
     // Duplicate hints are recomputed against the events in force now (another proposal may have been approved since).
     const events = await this.contracts.findEvents(this.db.pool, contractId);
+    const contract = await this.contracts.findContract(this.db.pool, contractId);
     return rows.map((row) => ({
       ...row,
-      proposals: row.proposals.map((p) => ({ ...p, checks: { ...p.checks, possibleDuplicateOf: duplicateOf(p, events) } })),
+      proposals: row.proposals.map((p) => {
+        const normalized = {
+          ...p, effectiveFrom: p.effectiveFrom ?? (p.type === 'TERM_EXTENSION' && contract
+            ? addDays(contract.originalEndDate, 1) : contract?.startDate ?? null),
+        };
+        return { ...p, checks: {
+          ...p.checks, possibleDuplicateOf: duplicateOf(normalized, events),
+          alreadyApproved: events.some((e) => e.origin === 'APPROVED_EXTRACTION' && sameLegalEffect(normalized, e)),
+          masterCandidates: masterCandidates(normalized, events).map((e) => ({ id: e.id, sourceRef: e.sourceRef })),
+        } };
+      }),
     }));
   }
 
@@ -212,7 +224,11 @@ export class ExtractionService {
       if (extraction.status !== 'PENDING_REVIEW') throw new ConflictException(`Extraction is ${extraction.status}, not pending review`);
 
       // Legal events change the contract: serialise with ingestion and audits of the same contract.
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 7310002))', [extraction.contract_id]);
       await client.query('SELECT 1 FROM core.contract_balances WHERE contract_id = $1 FOR UPDATE', [extraction.contract_id]);
+      const contract = await this.contracts.findContract(client, extraction.contract_id);
+      if (!contract || contract.regionalCode !== reviewer.regionalCode) throw new NotFoundException('Extraction not found');
+      const observedAt = new Date();
       const indexes = [...new Set(command.approvedIndexes)].sort((a, b) => a - b);
       if (command.decision === 'APPROVE') {
         if (indexes.length === 0) throw new BadRequestException('Approve requires at least one proposal index');
@@ -222,9 +238,13 @@ export class ExtractionService {
         }
       }
 
+      const resolutions = new Map((command.resolutions ?? []).map((r) => [r.index, r.masterEventId]));
+      if (resolutions.size !== (command.resolutions ?? []).length || [...resolutions.keys()].some((i) => !indexes.includes(i))) {
+        throw new BadRequestException('Invalid or repeated reconciliation index');
+      }
       await client.query(
-        'INSERT INTO core.extraction_reviews (extraction_id, decision, approved_indexes, comment, reviewed_by) VALUES ($1, $2, $3, $4, $5)',
-        [extractionId, command.decision, command.decision === 'APPROVE' ? indexes : [], command.comment ?? null, reviewer.id],
+        'INSERT INTO core.extraction_reviews (extraction_id, decision, approved_indexes, comment, reviewed_by, reviewed_at) VALUES ($1, $2, $3, $4, $5, $6)',
+        [extractionId, command.decision, command.decision === 'APPROVE' ? indexes : [], command.comment ?? null, reviewer.id, observedAt],
       );
 
       const createdEvents: string[] = [];
@@ -233,13 +253,34 @@ export class ExtractionService {
           const p = extraction.proposals[index]!;
           // Deterministic defaults for dates the document does not state (documented assumption).
           const effectiveFrom =
-            p.effectiveFrom ?? (p.type === 'TERM_EXTENSION' ? addDays(extraction.original_end_date, 1) : extraction.start_date);
+            p.effectiveFrom ?? (p.type === 'TERM_EXTENSION' ? addDays(contract.originalEndDate, 1) : contract.startDate);
+          // Re-query under the shared contract lock, including earlier indexes in this review.
+          const events = await this.contracts.findEvents(client, extraction.contract_id, observedAt);
+          const normalized = { ...p, effectiveFrom };
+          if (events.some((e) => e.origin === 'APPROVED_EXTRACTION' && sameLegalEffect(normalized, e))) {
+            throw new ConflictException('Evento jurídico equivalente já aprovado; não será aplicado novamente.');
+          }
+          const candidates = masterCandidates(normalized, events);
+          const resolution = resolutions.get(index);
+          let masterSlot: string | null = null;
+          if (candidates.length > 0) {
+            if (!resolutions.has(index) || !command.comment?.trim()) {
+              throw new BadRequestException('Possível duplicidade com o mestre: selecione conciliação ou instrumento distinto e justifique.');
+            }
+            if (resolution !== null) {
+              if (!candidates.some((e) => e.id === resolution)) throw new ConflictException('Evento mestre mudou; atualize a revisão.');
+              const { rows: [master] } = await client.query<{ slot: string }>('SELECT slot FROM core.legal_events WHERE id = $1', [resolution]);
+              masterSlot = master!.slot;
+            }
+          } else if (resolutions.has(index)) {
+            throw new ConflictException('Candidatos à conciliação mudaram; atualize a revisão.');
+          }
           const { rows: inserted } = await client.query<{ id: string }>(
             `INSERT INTO core.legal_events (contract_id, event_type, effective_from, effective_to, new_end_date, amount, origin, slot,
-               source_ref, evidence_quote, extraction_id)
-             VALUES ($1, $2, $3, $4, $5, $6, 'APPROVED_EXTRACTION', $7, $8, $9, $10) RETURNING id`,
+               source_ref, evidence_quote, extraction_id, reconciles_master_slot, recorded_at)
+             VALUES ($1, $2, $3, $4, $5, $6, 'APPROVED_EXTRACTION', $7, $8, $9, $10, $11, $12) RETURNING id`,
             [extraction.contract_id, p.type, effectiveFrom, p.effectiveTo, p.newEndDate, p.amount, `EXTRACTION:${extractionId}:${index}`,
-              extraction.source_ref, p.evidenceQuote, extractionId],
+              extraction.source_ref, p.evidenceQuote, extractionId, masterSlot, observedAt],
           );
           createdEvents.push(inserted[0]!.id);
         }
@@ -248,14 +289,14 @@ export class ExtractionService {
       await this.auditLog.record(
         {
           actorId: reviewer.id, action: command.decision === 'APPROVE' ? 'AI_EXTRACTION_APPROVED' : 'AI_EXTRACTION_REJECTED', entityType: 'ai_extraction', entityId: extractionId,
-          details: { approvedIndexes: indexes, createdEvents, comment: command.comment ?? null },
+          details: { approvedIndexes: indexes, createdEvents, resolutions: command.resolutions ?? [], comment: command.comment ?? null },
         },
         client,
       );
-      return { contractId: extraction.contract_id, createdEvents };
+      // Approval, new legal facts, audit history and finding versions commit together.
+      const auditRun = await this.audit.runLocked(client, extraction.contract_id, `review:${extractionId}`);
+      return { createdEvents, auditRun };
     });
-
-    const auditRun = await this.audit.runForContract(result.contractId, `review:${extractionId}`);
-    return { extractionId, decision: command.decision, createdEventIds: result.createdEvents, auditRun };
+    return { extractionId, decision: command.decision, createdEventIds: result.createdEvents, auditRun: result.auditRun };
   }
 }

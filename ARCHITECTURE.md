@@ -49,8 +49,8 @@ erDiagram
   contracts ||--o{ ai_interactions : "Q&A e minutas"
 ```
 
-- **Bitemporalidade**: toda linha derivada tem a data de negócio (`effective_*`/`valid_*`/competência) e a data de conhecimento (`recorded_at`/`superseded_at`). A resolução de estado recebe `competence` e, opcionalmente, `knownAt`, o que permite reconstruir "o contrato como o sistema o conhecia" em qualquer instante (`GET /contracts/:id/state?competence=&knownAt=`).
-- **Nada é sobrescrito**: uma mudança na origem gera nova versão e marca a anterior como `superseded_at`. Ledger, decisões, revisões e audit log são *append-only* por trigger.
+- **Bitemporalidade**: resolvo `competence` (vigência de negócio) e `knownAt` (conhecimento observado): `GET /contracts/:id/state?competence=&knownAt=`. Uso o snapshot do mestre e as versões de eventos, LPU e medições vigentes no instante; A → B → A preserva três ocorrências.
+- **Histórico preservado**: uma mudança gera nova versão; `core.contracts` é uma projeção atual, não o histórico. Ledger, decisões, revisões e audit log são *append-only* por trigger.
 - **Dinheiro**: `NUMERIC(18,2)`/`NUMERIC(18,6)`, `decimal.js` com HALF_UP e arredondamento só no total do movimento; o frontend formata strings, sem `Number`.
 - **Constraints com regra**: sinal do estorno por `CHECK`, um evento vigente por *slot*, uma extração válida por (contrato, hash, prompt) e uma decisão por versão de exceção.
 
@@ -58,7 +58,7 @@ erDiagram
 
 Para cada lançamento SAP, o motor resolve medição, competência, versão contratual, preço vigente (com precedência total para vigências sobrepostas) e fator de SLA da categoria, e então roda as regras gerais e as da categoria. Cada exceção grava fórmula, operandos, política de SLA, linha de LPU, versão contratual, evidências e um `result_hash`. No reprocessamento, um resultado igual não grava nada; um resultado diferente substitui a versão anterior, e a decisão humana fica na versão decidida.
 
-A IA **recomenda, mas não decide**. Uma extração passa por hash, dedup, limite de tokens, prompt versionado com delimitadores aleatórios, timeout, retry com backoff e validação zod. Depois verifico que a citação existe literalmente no documento e sinalizo *prompt injection* e duplicidade, até chegar a `PENDING_REVIEW`. Só um `LEGAL_REVIEWER` transforma uma proposta em `legal_event`, o que reprocessa a auditoria. Se o Gemini cair, a extração fica `FAILED` (reprocessável), o Q&A emite um evento de erro e os endpoints financeiros seguem respondendo.
+A IA **recomenda, mas não decide**. Uma extração passa por hash, dedup, limite de tokens, prompt versionado com delimitadores aleatórios, timeout, retry com backoff e validação zod. Depois verifico que a citação existe literalmente no documento e sinalizo *prompt injection* e duplicidade, até chegar a `PENDING_REVIEW`. Só `LEGAL_REVIEWER` efetiva eventos, com reauditoria na mesma transação. Equivalentes já aprovados são bloqueados; coincidências com o mestre exigem conciliação explícita ou justificativa de instrumento distinto. Se o Gemini cair, a extração fica `FAILED` (reprocessável), o Q&A emite um evento de erro e os endpoints financeiros seguem respondendo.
 
 ## 5. Escala multi-categoria (milhares de contratos, centenas de categorias)
 
@@ -81,4 +81,4 @@ Premissas de volume: 5.000 contratos, 4 Regionais, 200 usuários ativos. São 15
 | Logging, Monitoring, Secret Manager, Artifact Registry | ordem de grandeza | ~20 |
 | **Total** | | **~1.050** |
 
-O maior custo é o Q&A. Para controlá-lo, criei um limite por usuário/hora, um teto de contexto e números entregues já calculados; o próximo passo é usar *context caching* do Vertex. Sem a dedup por hash, reextrair à noite todos os documentos (~30 mil/dia) custaria **~US$ 4.600/mês**. Os únicos números **medidos** são os tokens gravados por chamada; no modo mock, são estimativas `caracteres/4`.
+O maior custo é o Q&A. Para controlá-lo, uso reserva atômica de limite por usuário/hora, teto de entrada e números já calculados; o próximo passo é usar *context caching* do Vertex. Sem a dedup por hash, reextrair à noite todos os documentos (~30 mil/dia) custaria **~US$ 4.600/mês**. Os únicos números **medidos** são os tokens gravados por chamada; no modo mock, são estimativas `caracteres/4`.

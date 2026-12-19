@@ -124,6 +124,27 @@ describe('AuditEngine', () => {
     expect(findings[0]?.differenceAmount?.toFixed(2)).toBe('500.00');
   });
 
+  it('reports the real peak breach and matching version after a dated financial amendment and reversal', () => {
+    const c = contract({ initialCeiling: money(1000) });
+    const amendment = event('FINANCIAL_AMENDMENT', { effectiveFrom: '2025-04-01', amount: money(500) });
+    const movements = [
+      movement({ issueDate: '2025-03-10', total: '1200.00' }),
+      movement({ issueDate: '2025-04-10', total: '700.00' }),
+      movement({ issueDate: '2025-05-10', total: '900.00', movementType: 'REVERSAL' }),
+    ];
+    const finding = engine.run(input({ contract: c, events: [amendment], movements })).findings.find((f) => f.ruleCode === 'CEILING_EXCEEDED');
+    expect(finding?.competenceDate).toBe('2025-04-10');
+    expect(finding?.expectedAmount?.toFixed(2)).toBe('1500.00');
+    expect(finding?.chargedAmount?.toFixed(2)).toBe('1900.00');
+    expect(finding?.differenceAmount?.toFixed(2)).toBe('400.00');
+    expect(finding?.contractVersion).toMatchObject({ number: 2, competence: '2025-04-10', ceiling: '1500.00' });
+    expect(finding?.calculation).toMatchObject({
+      firstCrossing: { issueDate: '2025-03-10', cumulativeAfter: '1200.00' },
+      peakExcess: { issueDate: '2025-04-10', cumulativeAfter: '1900.00' },
+      finalConsumed: '1000.00',
+    });
+  });
+
   it('nets reversals (stored as positive upstream) when comparing billed vs measured quantity', () => {
     const m = measurement({ bulletinId: 'BM-10', quantity: money(10) });
     const ok = [

@@ -193,6 +193,44 @@ describe('ingestion + ledger + audit (PostgreSQL)', () => {
     expect(snapshots?.n).toBe('2');
   });
 
+  it('reconstructs master, price and measurement across A → B → A instead of deduplicating history', async () => {
+    const beforeFirst = new Date();
+    await new Promise((r) => setTimeout(r, 10));
+    await ingestion.run();
+    const id = await idOf('CT-2002');
+    const a = new Date();
+    await new Promise((r) => setTimeout(r, 10));
+    await db.query("UPDATE source.tb_contratos_mestre SET vl_teto_inicial = 70000, dt_fim_orig = '31/07/2025' WHERE cd_contrato = 'CT-2002'");
+    await db.query("UPDATE source.tb_itens_lpu_origem SET vl_unitario = 99 WHERE id_seq = 30");
+    await db.query("UPDATE source.tb_medicoes_campo SET qtd_medida = 301 WHERE id_boletim = 'BM-2002-01'");
+    expect((await ingestion.run()).stats.contractsRejected).toEqual([]);
+    const b = new Date();
+    await new Promise((r) => setTimeout(r, 10));
+    await db.query("UPDATE source.tb_contratos_mestre SET vl_teto_inicial = 60000, dt_fim_orig = '30/06/2025' WHERE cd_contrato = 'CT-2002'");
+    await db.query("UPDATE source.tb_itens_lpu_origem SET vl_unitario = 95 WHERE id_seq = 30");
+    await db.query("UPDATE source.tb_medicoes_campo SET qtd_medida = 300 WHERE id_boletim = 'BM-2002-01'");
+    expect((await ingestion.run()).stats).toMatchObject({ contractsChanged: 1, contractsRejected: [], pricesWritten: 1, measurementsWritten: 1 });
+    expect(await contracts.loadAuditInput(db.pool, id, beforeFirst)).toBeNull();
+    for (const [at, ceiling, end, unit, quantity] of [
+      [a, '60000', '2025-06-30', '95', '300'],
+      [b, '70000', '2025-07-31', '99', '301'],
+      [new Date(), '60000', '2025-06-30', '95', '300'],
+    ] as const) {
+      const input = await contracts.loadAuditInput(db.pool, id, at);
+      expect(input?.contract.initialCeiling.toString()).toBe(ceiling);
+      expect(input?.contract.originalEndDate).toBe(end);
+      expect(input?.prices.find((p) => p.sourceSeq === 30)?.unitPrice.toString()).toBe(unit);
+      expect(input?.measurements.find((m) => m.bulletinId === 'BM-2002-01')?.quantity.toString()).toBe(quantity);
+    }
+    const [counts] = await db.query<{ snapshots: string; prices: string; measurements: string }>(
+      `SELECT (SELECT count(*) FROM core.contract_snapshots WHERE contract_id = $1) AS snapshots,
+       (SELECT count(*) FROM core.price_entries WHERE source_seq = 30) AS prices,
+       (SELECT count(*) FROM core.measurements WHERE source_bulletin_id = 'BM-2002-01') AS measurements`, [id],
+    );
+    expect(counts).toEqual({ snapshots: '3', prices: '3', measurements: '3' });
+    expect((await ingestion.run()).stats.contractsChanged).toBe(0);
+  });
+
   it('rejects malformed rows without aborting the run and reports orphans', async () => {
     await db.query("INSERT INTO source.tb_contratos_mestre VALUES ('CT-BAD', 'LIMPEZA', 'SUL', '31/02/2025', '31/12/2025', NULL, 1000, NULL, NULL, 1000, NULL)");
     await db.query("INSERT INTO source.tb_medicoes_campo VALUES ('BM-ORPHAN', 'CT-NOPE', 'X', '2025-01-01', NULL, 1, NULL)");

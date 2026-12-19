@@ -45,12 +45,19 @@ describe('validateExtraction', () => {
   });
 
   it('flags possible duplicates of events already in force', () => {
-    const existing = event('SUSPENSION', { id: 'evt-existing', effectiveFrom: '2025-06-01', effectiveTo: '2025-07-31' });
+    const existing = event('SUSPENSION', { id: 'evt-existing', origin: 'APPROVED_EXTRACTION', effectiveFrom: '2025-06-01', effectiveTo: '2025-07-31' });
     expect(validateExtraction(json([suspension]), DOC, [existing]).proposals[0]?.checks.possibleDuplicateOf).toBe('evt-existing');
     const amendment = event('FINANCIAL_AMENDMENT', { id: 'evt-add', amount: money('50000') });
     const doc = 'Fica acordado o acréscimo de R$ 50.000,00 ao valor global.';
     const p = { type: 'FINANCIAL_AMENDMENT', amount: '50000.00', evidenceQuote: doc, confidence: 0.8 };
     expect(validateExtraction(json([p]), doc, [amendment]).proposals[0]?.checks.possibleDuplicateOf).toBe('evt-add');
+  });
+
+  it('does not confuse dated independent amendments with the same value', () => {
+    const doc = 'Fica acordado o acréscimo de R$ 50.000,00 a partir de 01/05/2025.';
+    const p = { type: 'FINANCIAL_AMENDMENT', amount: '50000.00', effectiveFrom: '2025-05-01', evidenceQuote: doc, confidence: 0.9 };
+    const previous = event('FINANCIAL_AMENDMENT', { amount: money(50000), effectiveFrom: '2025-04-01', origin: 'APPROVED_EXTRACTION' });
+    expect(validateExtraction(json([p]), doc, [previous]).proposals[0]?.checks.possibleDuplicateOf).toBeNull();
   });
 
   it.each(['not json', '{"foo": []}', '[]', '{"events": "x"}'])('rejects malformed envelopes: %p', (raw) => {

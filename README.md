@@ -103,20 +103,22 @@ Com o stack de pé e um login de **auditor**, os resultados abaixo aparecem logo
 
 Os cenários que dependem de **texto jurídico** só mudam a auditoria após a revisão humana. Isso é o comportamento esperado:
 
-1. Entre como **carlos.juridico@sul.local**, abra o **CT-1002** e veja as extrações em "Aguardando revisão". Aprove a proposta do `ct1002_suspensao.pdf`. A auditoria é reprocessada e surge `Execução durante suspensão` (cobrado R$ 8.500,00, devido R$ 0,00). A proposta equivalente vinda de `ds_obs_juridica` passa a ser marcada como **possível duplicidade**.
-2. No **CT-1001**, o `ct1001_aditivo02_rascunho.pdf` contém uma instrução de *prompt injection*. A extração fica sinalizada e só pode ser aprovada com justificativa; o esperado é rejeitá-la.
+1. Entre como **carlos.juridico@sul.local**, abra o **CT-1002** e veja as extrações em "Aguardando revisão". Aprove a proposta do `ct1002_suspensao.pdf`. A auditoria é reprocessada e surge `Execução durante suspensão` (cobrado R$ 8.500,00, devido R$ 0,00). A proposta equivalente vinda de `ds_obs_juridica` é sinalizada e não pode ser aplicada novamente.
+2. No **CT-1001**, o aditivo 1 do GED coincide com `vl_aditivo_1`: selecione a conciliação com o mestre e justifique para substituir a premissa de data sem somar o valor duas vezes. O `ct1001_aditivo02_rascunho.pdf` contém uma instrução de *prompt injection*. A extração fica sinalizada e só pode ser aprovada com justificativa; o esperado é rejeitá-la.
 3. Entre como **diana.juridico@sudeste.local** e aprove o termo de encerramento do **CT-2001** (data de corte 30/09/2025). A execução de 20/09 faturada em 15/10 continua válida (residual), e a de 05/10 vira `Execução após encerramento`.
 4. Na linha do tempo, troque a **competência** (por exemplo, 15/06/2025 no CT-1002) para ver qual versão contratual vale naquela data.
 5. Na tela de uma exceção, clique em **Gerar minuta**: a memória de cálculo e as cláusulas já estão na tela enquanto a IA ainda está no streaming (5–6 s no mock). No contrato, use o **Assistente** para perguntas.
 
 ## O que validei nesta versão (e o que não consegui validar)
 
-Executado de fato no ambiente de desenvolvimento:
+Histórico da entrega inicial (registro em PROMPTS.md):
 
-- 112 testes Jest passando: 59 unitários e 53 de integração/e2e contra PostgreSQL 16 real. A suíte de integração foi repetida 3 vezes seguidas, sem falhas intermitentes.
+- 112 testes Jest passando na entrega inicial: 59 unitários e 53 de integração/e2e contra PostgreSQL 16 real. A suíte de integração foi repetida 3 vezes seguidas, sem falhas intermitentes.
 - Cobertura medida com `jest --coverage`, excluindo CLIs, `main.ts` e jobs: **90,61% das instruções, 75,62% dos branches, 91,83% das linhas**. O adapter real do Gemini não é coberto, porque não houve chamada real.
 - `lint`, `typecheck` e `build` da API e do web; seed completo; fluxos do cockpit (login, dashboard, workspace, streaming da minuta, aprovação jurídica, Q&A) exercitados em Chrome headless.
 - **Docker Compose de ponta a ponta no GitHub Actions** (job `Docker Compose smoke test`): o stack sobe do zero e as 11 verificações do `scripts/compose-smoke.sh` passam. O Q&A em streaming levou 6 s com a latência simulada. Esse teste encontrou um bug real: o healthcheck usava `localhost`, que no Alpine resolve para IPv6 enquanto a API escuta em IPv4. Corrigi usando `127.0.0.1`.
+
+**Revisão de robustez:** novos testes exercitam versões A → B → A, vigência futura, aprovação concorrente, conciliação jurídica, rollback da aprovação e reserva de limite de IA em paralelo. A memória do excesso de teto usa o pico real e sua versão, preservando o primeiro cruzamento. Os resultados medidos da revisão constam no PROMPTS.md.
 
 Não validado aqui:
 
@@ -127,9 +129,10 @@ Não validado aqui:
 
 - O login usa usuários locais com JWT (seed); em produção, o caminho é o IdP corporativo. Não há rate limit no login nem revogação de token antes da expiração (1 h).
 - Mudanças de Regional ou role só valem no próximo token.
-- `vl_aditivo_1/2` não têm data na origem; assumi vigência desde o início, e um aditivo datado e aprovado via IA prevalece para o teto.
-- Linhas apagadas no SAP não são "desfeitas" no ledger (premissa: a correção chega como ESTORNO).
+- `vl_aditivo_1/2` não têm data na origem; assumi vigência desde o início, e um aditivo datado prevalece quando o Jurídico confirma que representa o mesmo instrumento. Sem identificador jurídico confiável, coincidência de valor sozinha não autoriza conciliação. A migration não corrige duplicidades históricas já aprovadas automaticamente.
+- Linhas apagadas no SAP não são "desfeitas" no ledger (premissa: a correção chega como ESTORNO). Sem chave estável de linha, o preenchimento posterior de uma referência NULL por UPDATE na origem exige conciliação operacional; não infiro a identidade nem reescrevo o ledger.
 - O mock é baseado em regras: serve para executar e testar os fluxos, não para medir a qualidade de extração do Gemini.
+- A bitemporalidade cobre versões observadas: não recupera alterações realizadas e revertidas na origem entre duas ingestões.
 - O particionamento do pipeline em tarefas paralelas do Cloud Run Job está desenhado, mas não implementado.
 
 ## Próximos passos em produção

@@ -56,22 +56,27 @@ export class AuditService {
       // Shares the ingestion lock: waits for an in-flight ingestion of this contract and blocks a new
       // one until the audit commits, so all reads below see one consistent version of the contract.
       await client.query('SELECT 1 FROM core.contract_balances WHERE contract_id = $1 FOR SHARE', [contractId]);
-      const input = await this.contracts.loadAuditInput(client, contractId);
-      if (!input) throw new NotFoundException('Contract not found');
-
-      const outcome = this.engine.run(input);
-      const { rows } = await client.query<{ id: string }>(
-        'INSERT INTO core.audit_runs (contract_id, ruleset_version, triggered_by) VALUES ($1, $2, $3) RETURNING id',
-        [contractId, outcome.rulesetVersion, triggeredBy],
-      );
-      const runId = rows[0]!.id;
-      const counts = await this.persist(client, contractId, runId, outcome.findings);
-      await client.query(
-        'UPDATE core.audit_runs SET finished_at = now(), findings_created = $2, findings_unchanged = $3, findings_resolved = $4 WHERE id = $1',
-        [runId, counts.created, counts.unchanged, counts.resolved],
-      );
-      return { runId, contractId, rulesetVersion: outcome.rulesetVersion, ...counts };
+      return this.runLocked(client, contractId, triggeredBy);
     });
+  }
+
+  /** Caller holds the contract's advisory and balance locks, in that order. */
+  async runLocked(client: Queryable, contractId: string, triggeredBy: string): Promise<AuditRunSummary> {
+    const input = await this.contracts.loadAuditInput(client, contractId);
+    if (!input) throw new NotFoundException('Contract not found');
+
+    const outcome = this.engine.run(input);
+    const { rows } = await client.query<{ id: string }>(
+      'INSERT INTO core.audit_runs (contract_id, ruleset_version, triggered_by) VALUES ($1, $2, $3) RETURNING id',
+      [contractId, outcome.rulesetVersion, triggeredBy],
+    );
+    const runId = rows[0]!.id;
+    const counts = await this.persist(client, contractId, runId, outcome.findings);
+    await client.query(
+      'UPDATE core.audit_runs SET finished_at = now(), findings_created = $2, findings_unchanged = $3, findings_resolved = $4 WHERE id = $1',
+      [runId, counts.created, counts.unchanged, counts.resolved],
+    );
+    return { runId, contractId, rulesetVersion: outcome.rulesetVersion, ...counts };
   }
 
   private async persist(client: Queryable, contractId: string, runId: string, drafts: FindingDraft[]) {

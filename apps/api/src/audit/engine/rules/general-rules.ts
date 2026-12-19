@@ -350,20 +350,21 @@ export class CeilingRule implements AuditRule {
     const ordered = [...ctx.input.movements].sort(ledgerOrder);
     let cumulative = ZERO;
     let maxExcess = ZERO;
-    let crossing: { movement: InvoiceMovement; cumulative: Decimal; ceiling: Decimal } | null = null;
-    let lastState: ContractState | null = null;
+    type Breach = { movement: InvoiceMovement; cumulative: Decimal; state: ContractState };
+    let crossing: Breach | null = null;
+    let peak: Breach | null = null;
 
     for (const movement of ordered) {
       cumulative = cumulative.plus(movement.signedAmount);
       const state = resolveContractState(contract, events, movement.issueDate);
-      lastState = state;
       const excess = cumulative.minus(state.ceiling);
       if (excess.gt(maxExcess)) {
         maxExcess = excess;
-        crossing ??= { movement, cumulative, ceiling: state.ceiling };
+        peak = { movement, cumulative, state };
+        crossing ??= peak;
       }
     }
-    if (!crossing || maxExcess.lte(0)) return [];
+    if (!crossing || !peak || maxExcess.lte(0)) return [];
 
     return [
       {
@@ -372,9 +373,9 @@ export class CeilingRule implements AuditRule {
         severity: 'CRITICAL',
         subjectType: 'CONTRACT',
         subjectRef: contract.sourceCode,
-        competenceDate: crossing.movement.issueDate,
-        expectedAmount: crossing.ceiling,
-        chargedAmount: crossing.ceiling.plus(maxExcess),
+        competenceDate: peak.movement.issueDate,
+        expectedAmount: peak.state.ceiling,
+        chargedAmount: peak.cumulative,
         differenceAmount: maxExcess,
         reason:
           `Consumo acumulado ultrapassou o teto contratual em ${toCurrencyString(maxExcess)}. ` +
@@ -389,13 +390,19 @@ export class CeilingRule implements AuditRule {
             movementId: crossing.movement.id,
             issueDate: crossing.movement.issueDate,
             cumulativeAfter: toCurrencyString(crossing.cumulative),
-            ceilingAtDate: toCurrencyString(crossing.ceiling),
+            ceilingAtDate: toCurrencyString(crossing.state.ceiling),
+          },
+          peakExcess: {
+            movementId: peak.movement.id,
+            issueDate: peak.movement.issueDate,
+            cumulativeAfter: toCurrencyString(peak.cumulative),
+            ceilingAtDate: toCurrencyString(peak.state.ceiling),
           },
           finalConsumed: toCurrencyString(cumulative),
           maxExcess: toCurrencyString(maxExcess),
         },
-        evidence: { crossingMovement: movementEvidence(crossing.movement) },
-        contractVersion: versionSnapshot(lastState),
+        evidence: { crossingMovement: movementEvidence(crossing.movement), peakMovement: movementEvidence(peak.movement) },
+        contractVersion: versionSnapshot(peak.state),
       },
     ];
   }

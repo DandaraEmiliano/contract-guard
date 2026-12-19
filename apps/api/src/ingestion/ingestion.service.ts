@@ -97,7 +97,14 @@ export class IngestionService {
     }
   }
 
-  private async ingestContract(client: Queryable, runId: string, master: MasterRow, stats: IngestionStats) {
+  private async ingestContract(client: Queryable, runId: string, candidate: MasterRow, stats: IngestionStats) {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 7310003))', [candidate.cd_contrato]);
+    const { rows: known } = await client.query<{ id: string }>('SELECT id FROM core.contracts WHERE source_code = $1', [candidate.cd_contrato]);
+    if (known[0]) await this.ledger.ensureAndLock(client, known[0].id);
+    const { rows: masters } = await client.query<MasterRow>('SELECT * FROM source.tb_contratos_mestre WHERE cd_contrato = $1', [candidate.cd_contrato]);
+    const master = masters[0];
+    if (!master) throw new Error('Master row no longer present');
+    const observedAt = new Date();
     const startDate = parseBrDate(master.dt_inicio_orig);
     const originalEnd = parseBrDate(master.dt_fim_orig);
     const extensionEnd = master.dt_prorrogacao_fim ? parseBrDate(master.dt_prorrogacao_fim) : null;
@@ -114,12 +121,16 @@ export class IngestionService {
       [master.cd_contrato, master.cd_categoria, master.cd_regional, startDate, originalEnd, master.vl_teto_inicial, master.vl_saldo_calculado],
     );
     const contractId = rows[0]!.id;
-    await this.ledger.ensureAndLock(client, contractId);
+    if (!known[0]) await this.ledger.ensureAndLock(client, contractId);
 
     let changed = false;
     const snapshot = await client.query(
-      'INSERT INTO core.contract_snapshots (contract_id, ingestion_run_id, payload, payload_hash) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
-      [contractId, runId, master, hashObject(master)],
+      `INSERT INTO core.contract_snapshots (contract_id, ingestion_run_id, payload, payload_hash, recorded_at)
+       SELECT $1, $2, $3, $4, $5 WHERE $4 IS DISTINCT FROM (
+         SELECT payload_hash FROM core.contract_snapshots WHERE contract_id = $1
+         ORDER BY recorded_at DESC, observation_sequence DESC LIMIT 1
+       )`,
+      [contractId, runId, master, hashObject(master), observedAt],
     );
     changed ||= (snapshot.rowCount ?? 0) > 0;
 
@@ -137,16 +148,16 @@ export class IngestionService {
       desired.push(null);
     }
     for (const [index, slot] of ['MASTER:ADDITIVE_1', 'MASTER:ADDITIVE_2', 'MASTER:EXTENSION'].entries()) {
-      if (await this.reconcileSlot(client, contractId, slot, desired[index] ?? null)) {
+      if (await this.reconcileSlot(client, contractId, slot, desired[index] ?? null, observedAt)) {
         stats.eventsWritten++;
         changed = true;
       }
     }
 
-    changed = (await this.ingestDocuments(client, contractId, master, stats)) || changed;
-    changed = (await this.ingestPrices(client, contractId, master.cd_contrato, stats)) || changed;
-    changed = (await this.ingestMeasurements(client, contractId, master.cd_contrato, stats)) || changed;
-    changed = (await this.ingestMovements(client, contractId, master.cd_contrato, stats)) || changed;
+    changed = (await this.ingestDocuments(client, contractId, master, stats, observedAt)) || changed;
+    changed = (await this.ingestPrices(client, contractId, master.cd_contrato, stats, observedAt)) || changed;
+    changed = (await this.ingestMeasurements(client, contractId, master.cd_contrato, stats, observedAt)) || changed;
+    changed = (await this.ingestMovements(client, contractId, master.cd_contrato, stats, observedAt)) || changed;
     return { contractId, changed };
   }
 
@@ -157,7 +168,7 @@ export class IngestionService {
   }
 
   /** Keeps one current event per slot; a different value supersedes (never overwrites) the previous one. */
-  private async reconcileSlot(client: Queryable, contractId: string, slot: string, desired: DesiredEvent | null): Promise<boolean> {
+  private async reconcileSlot(client: Queryable, contractId: string, slot: string, desired: DesiredEvent | null, observedAt: Date): Promise<boolean> {
     const { rows } = await client.query<{ id: string; event_type: string; effective_from: string; new_end_date: string | null; amount: string | null }>(
       'SELECT id, event_type, effective_from, new_end_date, amount FROM core.legal_events WHERE contract_id = $1 AND slot = $2 AND superseded_at IS NULL',
       [contractId, slot],
@@ -171,18 +182,18 @@ export class IngestionService {
       (current.amount === null ? desired.amount === null : desired.amount !== null && money(current.amount).eq(money(desired.amount)));
     if (same || (!current && !desired)) return false;
 
-    if (current) await client.query('UPDATE core.legal_events SET superseded_at = now() WHERE id = $1', [current.id]);
+    if (current) await client.query('UPDATE core.legal_events SET superseded_at = $2 WHERE id = $1', [current.id, observedAt]);
     if (desired) {
       await client.query(
-        `INSERT INTO core.legal_events (contract_id, event_type, effective_from, new_end_date, amount, origin, slot, source_ref)
-         VALUES ($1, $2, $3, $4, $5, 'SOURCE_MASTER', $6, $7)`,
-        [contractId, desired.type, desired.effectiveFrom, desired.newEndDate, desired.amount, slot, desired.sourceRef],
+        `INSERT INTO core.legal_events (contract_id, event_type, effective_from, new_end_date, amount, origin, slot, source_ref, recorded_at)
+         VALUES ($1, $2, $3, $4, $5, 'SOURCE_MASTER', $6, $7, $8)`,
+        [contractId, desired.type, desired.effectiveFrom, desired.newEndDate, desired.amount, slot, desired.sourceRef, observedAt],
       );
     }
     return true;
   }
 
-  private async ingestDocuments(client: Queryable, contractId: string, master: MasterRow, stats: IngestionStats): Promise<boolean> {
+  private async ingestDocuments(client: Queryable, contractId: string, master: MasterRow, stats: IngestionStats, observedAt: Date): Promise<boolean> {
     const docs: { kind: string; ref: string; type: string; name: string; content: string; uploadedAt: Date | null }[] = [];
     if (master.ds_obs_juridica?.trim()) {
       docs.push({ kind: 'MASTER_NOTES', ref: `MASTER_NOTES:${master.cd_contrato}`, type: 'OBS_JURIDICA', name: 'tb_contratos_mestre.ds_obs_juridica', content: master.ds_obs_juridica, uploadedAt: null });
@@ -198,9 +209,9 @@ export class IngestionService {
     let changed = false;
     for (const d of docs) {
       const result = await client.query(
-        `INSERT INTO core.documents (contract_id, source_kind, source_ref, doc_type, file_name, content, content_hash, uploaded_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (source_ref, content_hash) DO NOTHING`,
-        [contractId, d.kind, d.ref, d.type, d.name, d.content, sha256(d.content), d.uploadedAt],
+        `INSERT INTO core.documents (contract_id, source_kind, source_ref, doc_type, file_name, content, content_hash, uploaded_at, recorded_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (source_ref, content_hash) DO NOTHING`,
+        [contractId, d.kind, d.ref, d.type, d.name, d.content, sha256(d.content), d.uploadedAt, observedAt],
       );
       if ((result.rowCount ?? 0) > 0) {
         stats.documentsWritten++;
@@ -210,7 +221,7 @@ export class IngestionService {
     return changed;
   }
 
-  private async ingestPrices(client: Queryable, contractId: string, code: string, stats: IngestionStats): Promise<boolean> {
+  private async ingestPrices(client: Queryable, contractId: string, code: string, stats: IngestionStats, observedAt: Date): Promise<boolean> {
     const { rows: source } = await client.query<LpuRow>('SELECT * FROM source.tb_itens_lpu_origem WHERE cd_contrato = $1', [code]);
     const { rows: current } = await client.query<{ id: string; source_seq: string; row_hash: string }>(
       'SELECT id, source_seq, row_hash FROM core.price_entries WHERE contract_id = $1 AND superseded_at IS NULL',
@@ -227,23 +238,23 @@ export class IngestionService {
       const existing = currentBySeq.get(row.id_seq);
       currentBySeq.delete(row.id_seq);
       if (existing?.row_hash === hash) continue;
-      if (existing) await client.query('UPDATE core.price_entries SET superseded_at = now() WHERE id = $1', [existing.id]);
+      if (existing) await client.query('UPDATE core.price_entries SET superseded_at = $2 WHERE id = $1', [existing.id, observedAt]);
       await client.query(
-        `INSERT INTO core.price_entries (contract_id, source_seq, row_hash, service_item_code, unit_price, valid_from, valid_to, amendment_number)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [contractId, row.id_seq, hash, row.cd_item_servico, row.vl_unitario, row.dt_inicio_vigencia, row.dt_fim_vigencia, row.nr_aditivo_origem],
+        `INSERT INTO core.price_entries (contract_id, source_seq, row_hash, service_item_code, unit_price, valid_from, valid_to, amendment_number, recorded_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [contractId, row.id_seq, hash, row.cd_item_servico, row.vl_unitario, row.dt_inicio_vigencia, row.dt_fim_vigencia, row.nr_aditivo_origem, observedAt],
       );
       stats.pricesWritten++;
       changed = true;
     }
     for (const removed of currentBySeq.values()) {
-      await client.query('UPDATE core.price_entries SET superseded_at = now() WHERE id = $1', [removed.id]);
+      await client.query('UPDATE core.price_entries SET superseded_at = $2 WHERE id = $1', [removed.id, observedAt]);
       changed = true;
     }
     return changed;
   }
 
-  private async ingestMeasurements(client: Queryable, contractId: string, code: string, stats: IngestionStats): Promise<boolean> {
+  private async ingestMeasurements(client: Queryable, contractId: string, code: string, stats: IngestionStats, observedAt: Date): Promise<boolean> {
     const { rows: source } = await client.query<FieldMeasurementRow>('SELECT * FROM source.tb_medicoes_campo WHERE cd_contrato = $1', [code]);
     const { rows: current } = await client.query<{ id: string; source_bulletin_id: string; row_hash: string }>(
       'SELECT id, source_bulletin_id, row_hash FROM core.measurements WHERE contract_id = $1 AND superseded_at IS NULL',
@@ -260,17 +271,17 @@ export class IngestionService {
       const existing = currentById.get(row.id_boletim);
       currentById.delete(row.id_boletim);
       if (existing?.row_hash === hash) continue;
-      if (existing) await client.query('UPDATE core.measurements SET superseded_at = now() WHERE id = $1', [existing.id]);
+      if (existing) await client.query('UPDATE core.measurements SET superseded_at = $2 WHERE id = $1', [existing.id, observedAt]);
       await client.query(
-        `INSERT INTO core.measurements (contract_id, source_bulletin_id, row_hash, service_item_code, execution_date, approval_date, quantity, sla_pct)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [contractId, row.id_boletim, hash, row.cd_item_servico, row.dt_execucao_servico, row.dt_aprovacao_campo, row.qtd_medida, row.pct_sla_atingido],
+        `INSERT INTO core.measurements (contract_id, source_bulletin_id, row_hash, service_item_code, execution_date, approval_date, quantity, sla_pct, recorded_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [contractId, row.id_boletim, hash, row.cd_item_servico, row.dt_execucao_servico, row.dt_aprovacao_campo, row.qtd_medida, row.pct_sla_atingido, observedAt],
       );
       stats.measurementsWritten++;
       changed = true;
     }
     for (const removed of currentById.values()) {
-      await client.query('UPDATE core.measurements SET superseded_at = now() WHERE id = $1', [removed.id]);
+      await client.query('UPDATE core.measurements SET superseded_at = $2 WHERE id = $1', [removed.id, observedAt]);
       changed = true;
     }
     return changed;
@@ -281,7 +292,7 @@ export class IngestionService {
    * identical lines). Upstream never deletes lines (corrections arrive as ESTORNO),
    * so movements are insert-only and each new one is posted to the ledger once.
    */
-  private async ingestMovements(client: Queryable, contractId: string, code: string, stats: IngestionStats): Promise<boolean> {
+  private async ingestMovements(client: Queryable, contractId: string, code: string, stats: IngestionStats, observedAt: Date): Promise<boolean> {
     const { rows: source } = await client.query<SapRow>(
       'SELECT * FROM source.tb_faturas_sap WHERE cd_contrato = $1 ORDER BY nr_doc_miro, dt_emissao_nf',
       [code],
@@ -303,11 +314,11 @@ export class IngestionService {
 
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO core.invoice_movements (contract_id, miro_document, line_fingerprint, occurrence, movement_type, bulletin_ref,
-           issue_date, quantity, charged_unit_price, source_total_amount, signed_amount)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+           issue_date, quantity, charged_unit_price, source_total_amount, signed_amount, recorded_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          ON CONFLICT (contract_id, miro_document, line_fingerprint, occurrence) DO NOTHING RETURNING id`,
         [contractId, row.nr_doc_miro, fingerprint, occurrence, type, row.id_boletim_ref, row.dt_emissao_nf,
-          row.qtd_faturada, row.vl_unitario_cobrado, total.toFixed(2), signed.toFixed(2)],
+          row.qtd_faturada, row.vl_unitario_cobrado, total.toFixed(2), signed.toFixed(2), observedAt],
       );
       const movementId = inserted.rows[0]?.id;
       if (!movementId) continue;

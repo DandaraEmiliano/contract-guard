@@ -55,7 +55,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
         </header>
         <ol className="timeline">
           {timeline.entries.map((e) => (
-            <li key={e.id} className={`${e.appliedAtCompetence ? 'applied' : 'future'} ${e.superseded ? 'superseded' : ''}`}>
+            <li key={e.id} className={`${e.appliedAtCompetence ? 'applied' : 'future'} ${(e.superseded || e.reconciled) ? 'superseded' : ''}`}>
               <div className="tl-dot" />
               <div className="tl-body">
                 <div className="row gap-sm">
@@ -63,6 +63,8 @@ export default async function ContractPage({ params, searchParams }: { params: P
                   {e.version && <span className="tag">v{e.version}</span>}
                   {e.appliedAtCompetence && !e.superseded && <span className="tag tag-ok">vigente na competência</span>}
                   {e.superseded && <span className="tag tag-warn">substituído na origem</span>}
+                  {e.reconciled && <span className="tag tag-warn">conciliado com o instrumento aprovado</span>}
+                  {e.reconcilesMasterSlot && <span className="tag">conciliação explícita: {e.reconcilesMasterSlot}</span>}
                   <span className="tag">{e.origin === 'APPROVED_EXTRACTION' ? 'aprovado por humano (IA)' : 'dado mestre'}</span>
                 </div>
                 <div>{e.description}</div>

@@ -70,9 +70,17 @@ export class ContractsService {
   }
 
   async state(user: AuthenticatedUser, contractId: string, competence: LocalDate, knownAt?: Date) {
-    const contract = await this.assertAccess(user, contractId);
-    const events = await this.repo.findEvents(this.db.pool, contractId, knownAt);
-    return { knownAt: (knownAt ?? new Date()).toISOString(), ...serializeState(resolveContractState(contract, events, competence)) };
+    // Check access against the current Regional, even for historical queries.
+    return this.db.transaction(async (client) => {
+      await client.query('SELECT 1 FROM core.contract_balances WHERE contract_id = $1 FOR SHARE', [contractId]);
+      const current = await this.repo.findContract(client, contractId);
+      if (!current || current.regionalCode !== user.regionalCode) throw new NotFoundException('Contract not found');
+      const observedAt = knownAt ?? new Date();
+      const contract = await this.repo.findContractAt(client, contractId, observedAt);
+      if (!contract) throw new NotFoundException('Contract not known at requested instant');
+      const events = await this.repo.findEvents(client, contractId, observedAt);
+      return { knownAt: observedAt.toISOString(), ...serializeState(resolveContractState(contract, events, competence)) };
+    });
   }
 
   async detail(user: AuthenticatedUser, contractId: string) {
@@ -127,6 +135,8 @@ export class ContractsService {
           description: describeEvent(e.event_type, e.effective_from, e.effective_to, e.new_end_date, e.amount),
           appliedAtCompetence: applied.has(e.id),
           superseded: e.superseded_at !== null,
+          reconciled: e.superseded_at === null && !versionOf.has(e.id),
+          reconcilesMasterSlot: e.reconciles_master_slot,
           supersededAt: e.superseded_at?.toISOString() ?? null,
           recordedAt: e.recorded_at.toISOString(),
           origin: e.origin,

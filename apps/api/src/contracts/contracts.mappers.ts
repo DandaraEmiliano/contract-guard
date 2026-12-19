@@ -26,6 +26,7 @@ export interface LegalEventRow {
   superseded_at: Date | null;
   slot: string;
   extraction_id: string | null;
+  reconciles_master_slot: string | null;
 }
 
 export interface PriceRow {
