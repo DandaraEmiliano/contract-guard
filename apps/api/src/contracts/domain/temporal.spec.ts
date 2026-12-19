@@ -45,6 +45,16 @@ describe('resolveContractState', () => {
     expect(resolveContractState(base, [], '2025-08-15').status).toBe('EXPIRED');
   });
 
+  it('does not apply future legal events to an earlier competence', () => {
+    const ext = event('TERM_EXTENSION', { effectiveFrom: '2025-07-01', newEndDate: '2025-12-31' });
+    const term = event('EARLY_TERMINATION', { effectiveFrom: '2025-09-30' });
+    const before = resolveContractState(base, [ext, term], '2025-06-01');
+    expect(before).toMatchObject({ endDate: '2025-06-30', terminationCutoff: null, version: { number: 1 } });
+    expect(resolveContractState(base, [ext, term], '2025-08-01')).toMatchObject({
+      endDate: '2025-12-31', terminationCutoff: null, version: { number: 2 },
+    });
+  });
+
   it('marks executions inside a suspension window, bounds inclusive', () => {
     const susp = event('SUSPENSION', { effectiveFrom: '2025-03-01', effectiveTo: '2025-03-31' });
     expect(resolveContractState(base, [susp], '2025-03-01').status).toBe('SUSPENDED');

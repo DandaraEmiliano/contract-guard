@@ -54,7 +54,7 @@ export function ExtractionReviewForm({ extraction, contractId }: { extraction: E
         {extraction.proposals.map((p, i) => (
           <li key={i}>
             <label className="proposal">
-              <input type="checkbox" name="approved" value={i} defaultChecked={!p.checks.possibleDuplicateOf && !extraction.injection_suspected} />
+              <input type="checkbox" name="approved" value={i} disabled={p.checks.alreadyApproved} defaultChecked={!p.checks.possibleDuplicateOf && !extraction.injection_suspected} />
               <div>
                 <div className="row gap-sm">
                   <strong>{label(EVENT_LABELS, p.type)}</strong>
@@ -64,11 +64,22 @@ export function ExtractionReviewForm({ extraction, contractId }: { extraction: E
                   {p.amount && <span className="num small">{formatMoney(p.amount)}</span>}
                   <span className="tag">confiança {(p.confidence * 100).toFixed(0)}%</span>
                   {p.checks.quoteVerified && <span className="tag tag-ok">citação verificada</span>}
-                  {p.checks.possibleDuplicateOf && <span className="tag tag-warn">possível duplicidade</span>}
+                  {p.checks.alreadyApproved ? <span className="tag tag-warn">evento equivalente já aprovado</span> :
+                    p.checks.possibleDuplicateOf && <span className="tag tag-warn">possível duplicidade</span>}
                 </div>
                 <blockquote className="quote">“{p.evidenceQuote}”</blockquote>
               </div>
             </label>
+            {!p.checks.alreadyApproved && !!p.checks.masterCandidates?.length && (
+              <label className="field">
+                <span>Conciliação com o mestre (justifique no comentário)</span>
+                <select name={`resolution-${i}`} className="input" defaultValue="">
+                  <option value="">Selecione uma decisão</option>
+                  {p.checks.masterCandidates.map((e) => <option key={e.id} value={e.id}>Mesmo instrumento: {e.sourceRef}</option>)}
+                  <option value="new">Instrumento jurídico distinto</option>
+                </select>
+              </label>
+            )}
           </li>
         ))}
       </ul>

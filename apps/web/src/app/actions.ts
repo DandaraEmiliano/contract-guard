@@ -64,7 +64,11 @@ export async function reviewExtraction(extractionId: string, contractId: string,
   const decision = form.get('decision');
   const comment = String(form.get('comment') ?? '').trim() || undefined;
   const approvedIndexes = form.getAll('approved').map((v) => Number(v));
-  const body = decision === 'APPROVE' ? { decision, approvedIndexes, comment } : { decision: 'REJECT', comment };
+  const resolutions = approvedIndexes.flatMap((index) => {
+    const value = form.get(`resolution-${index}`);
+    return typeof value === 'string' && value ? [{ index, masterEventId: value === 'new' ? null : value }] : [];
+  });
+  const body = decision === 'APPROVE' ? { decision, approvedIndexes, resolutions, comment } : { decision: 'REJECT', comment };
   try {
     await apiFetch(`/extractions/${extractionId}/review`, { method: 'POST', body: JSON.stringify(body) });
   } catch (error) {

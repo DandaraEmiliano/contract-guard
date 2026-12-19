@@ -103,6 +103,8 @@ export interface TimelineEntry {
   description: string;
   appliedAtCompetence: boolean;
   superseded: boolean;
+  reconciled?: boolean;
+  reconcilesMasterSlot?: string | null;
   origin: string;
   evidenceQuote: string | null;
   sourceRef: string;
@@ -138,7 +140,7 @@ export interface Extraction {
     amount: string | null;
     evidenceQuote: string;
     confidence: number;
-    checks: { quoteVerified: boolean; possibleDuplicateOf: string | null };
+    checks: { quoteVerified: boolean; possibleDuplicateOf: string | null; alreadyApproved?: boolean; masterCandidates?: { id: string; sourceRef: string }[] };
   }[];
   discarded_proposals: { reasons: string[] }[];
   review: { decision: 'APPROVE' | 'REJECT'; approvedIndexes: number[]; comment: string | null; reviewedBy: string; reviewedAt: string } | null;

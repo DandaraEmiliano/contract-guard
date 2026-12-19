@@ -109,31 +109,40 @@ export class AssistantService {
     spec: { contractId: string; findingId: string | null; kind: 'QUESTION' | 'NOTIFICATION_DRAFT'; promptVersion: string; input: string; request: Omit<LlmRequest, 'signal'> },
     clientSignal?: AbortSignal,
   ): Promise<AsyncIterable<AssistantEvent>> {
-    const [usage] = await this.db.query<{ n: string }>(
-      "SELECT count(*) AS n FROM core.ai_interactions WHERE requested_by = $1 AND created_at > now() - interval '1 hour'",
-      [user.id],
-    );
-    if (Number(usage?.n ?? 0) >= this.env.AI_MAX_INTERACTIONS_PER_USER_HOUR) {
-      // Cost guardrail: bounds generative spend per user; deterministic endpoints are not affected.
-      throw new HttpException('Limite horário de uso do assistente atingido. Os dados determinísticos seguem disponíveis.', HttpStatus.TOO_MANY_REQUESTS);
-    }
     const inputTokens = estimateTokens(spec.request.system + spec.request.prompt);
-    const [row] = await this.db.query<{ id: string }>(
-      `INSERT INTO core.ai_interactions (contract_id, finding_id, kind, prompt_version, provider, input_text, status, input_tokens, requested_by)
-       VALUES ($1, $2, $3, $4, $5, $6, 'STREAMING', $7, $8) RETURNING id`,
-      [spec.contractId, spec.findingId, spec.kind, spec.promptVersion, this.llm.name, spec.input, inputTokens, user.id],
-    );
-    const interactionId = row!.id;
+    if (inputTokens > this.env.AI_MAX_INPUT_TOKENS) {
+      throw new HttpException('Contexto excede o limite de entrada do assistente.', HttpStatus.PAYLOAD_TOO_LARGE);
+    }
+    // Reserve budget atomically across replicas. Never hold this lock while calling the model.
+    const interactionId = await this.db.transaction(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 7310004))', [user.id]);
+      const { rows: [usage] } = await client.query<{ n: string }>(
+        "SELECT count(*) AS n FROM core.ai_interactions WHERE requested_by = $1 AND created_at > clock_timestamp() - interval '1 hour'",
+        [user.id],
+      );
+      if (Number(usage?.n ?? 0) >= this.env.AI_MAX_INTERACTIONS_PER_USER_HOUR) {
+        throw new HttpException('Limite horário de uso do assistente atingido. Os dados determinísticos seguem disponíveis.', HttpStatus.TOO_MANY_REQUESTS);
+      }
+      const { rows: [row] } = await client.query<{ id: string }>(
+        `INSERT INTO core.ai_interactions (contract_id, finding_id, kind, prompt_version, provider, input_text, status, input_tokens, requested_by, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'STREAMING', $7, $8, clock_timestamp()) RETURNING id`,
+        [spec.contractId, spec.findingId, spec.kind, spec.promptVersion, this.llm.name, spec.input, inputTokens, user.id],
+      );
+      return row!.id;
+    });
     await this.auditLog.record({ actorId: user.id, action: `AI_${spec.kind}_REQUESTED`, entityType: 'ai_interaction', entityId: interactionId });
 
     const { db, llm, env, logger } = this;
     return (async function* (): AsyncGenerator<AssistantEvent> {
       yield { type: 'meta', interactionId, promptVersion: spec.promptVersion, provider: llm.name };
       const controller = new AbortController();
-      clientSignal?.addEventListener('abort', () => controller.abort(), { once: true });
+      const abort = () => controller.abort();
+      if (clientSignal?.aborted) abort();
+      else clientSignal?.addEventListener('abort', abort, { once: true });
       // Whole-stream budget: the deterministic data never waits on this.
       const timer = setTimeout(() => controller.abort(), env.AI_TIMEOUT_MS);
       let output = '';
+      let actualInputTokens: number | null = null;
       let outputTokens: number | null = null;
       try {
         for await (const chunk of llm.stream({ ...spec.request, signal: controller.signal })) {
@@ -142,12 +151,13 @@ export class AssistantService {
             output += chunk.text;
             yield { type: 'token', text: chunk.text };
           } else {
+            actualInputTokens = chunk.usage.inputTokens;
             outputTokens = chunk.usage.outputTokens;
           }
         }
         await db.query(
-          "UPDATE core.ai_interactions SET status = 'COMPLETED', output_text = $2, output_tokens = $3, completed_at = now() WHERE id = $1",
-          [interactionId, output, outputTokens],
+          "UPDATE core.ai_interactions SET status = 'COMPLETED', output_text = $2, output_tokens = $3, input_tokens = COALESCE($4, input_tokens), completed_at = now() WHERE id = $1",
+          [interactionId, output, outputTokens, actualInputTokens],
         );
         yield { type: 'done', interactionId, outputTokens };
       } catch (error) {
@@ -160,6 +170,7 @@ export class AssistantService {
         yield { type: 'error', interactionId, message: 'O assistente de IA está indisponível no momento. Os dados financeiros não foram afetados.', retryable: llmError.retryable };
       } finally {
         clearTimeout(timer);
+        clientSignal?.removeEventListener('abort', abort);
       }
     })();
   }

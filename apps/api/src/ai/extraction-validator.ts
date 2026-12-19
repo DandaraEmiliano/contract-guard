@@ -74,22 +74,33 @@ export function detectPromptInjection(document: string): string[] {
 
 type ProposalCore = Pick<z.infer<typeof proposalSchema>, 'type' | 'amount' | 'newEndDate' | 'effectiveFrom' | 'effectiveTo'>;
 
-/** Matches a proposal against events in force. Re-evaluated on read, since events change after extraction. */
+// Approved instruments with different effective dates can be distinct, even at equal values.
+// A master slot has no reliable legal date: matching value/end date is only a reconciliation candidate.
+export function sameLegalEffect(p: ProposalCore, e: LegalEvent): boolean {
+  if (p.type !== e.type || p.effectiveFrom !== e.effectiveFrom) return false;
+  switch (p.type) {
+    case 'FINANCIAL_AMENDMENT':
+      return e.amount !== null && p.amount !== null && e.amount.eq(money(p.amount));
+    case 'TERM_EXTENSION':
+      return e.newEndDate === p.newEndDate;
+    case 'SUSPENSION':
+      return e.effectiveTo === p.effectiveTo;
+    case 'EARLY_TERMINATION':
+      return true;
+  }
+}
+
+export function masterCandidates(p: ProposalCore, events: readonly LegalEvent[]): LegalEvent[] {
+  return events.filter((e) => e.origin === 'SOURCE_MASTER' && e.type === p.type && (
+    (p.type === 'FINANCIAL_AMENDMENT' && e.amount !== null && p.amount !== null && e.amount.eq(money(p.amount))) ||
+    (p.type === 'TERM_EXTENSION' && e.newEndDate === p.newEndDate)
+  ));
+}
+
+/** A possible duplicate is only a hint until the review transaction rechecks it. */
 export function duplicateOf(p: ProposalCore, events: readonly LegalEvent[]): string | null {
-  const match = events.find((e) => {
-    if (e.type !== p.type) return false;
-    switch (p.type) {
-      case 'FINANCIAL_AMENDMENT':
-        return e.amount !== null && p.amount !== null && e.amount.eq(money(p.amount));
-      case 'TERM_EXTENSION':
-        return e.newEndDate === p.newEndDate;
-      case 'SUSPENSION':
-        return e.effectiveFrom === p.effectiveFrom && e.effectiveTo === p.effectiveTo;
-      case 'EARLY_TERMINATION':
-        return e.effectiveFrom === p.effectiveFrom;
-    }
-  });
-  return match?.id ?? null;
+  return events.find((e) => e.origin === 'APPROVED_EXTRACTION' && sameLegalEffect(p, e))?.id ??
+    masterCandidates(p, events)[0]?.id ?? null;
 }
 
 /**

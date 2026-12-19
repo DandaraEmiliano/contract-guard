@@ -1,6 +1,6 @@
 # Uso de IA no desenvolvimento
 
-O desafio libera o uso de IA desde que os principais prompts e ajustes sejam documentados. Usei o **Claude (Anthropic)** como par de engenharia em uma sessão contínua, com acesso a um ambiente Linux (Node 22, PostgreSQL 16, Chrome headless) e permissão de push neste repositório. Registro aqui o que de fato aconteceu: o que pedi, o que a IA propôs, o que eu validei e o que foi verificado por execução. Não houve chamadas a modelos de IA dentro do produto durante o desenvolvimento: o Gemini real não foi exercitado; os fluxos de IA rodaram com o provider mock.
+O desafio libera o uso de IA desde que os principais prompts e ajustes sejam documentados. Na entrega inicial, usei o **Claude (Anthropic)** como par de engenharia em uma sessão contínua, com acesso a um ambiente Linux (Node 22, PostgreSQL 16, Chrome headless) e permissão de push neste repositório. Registro aqui o que de fato aconteceu: o que pedi, o que a IA propôs, o que eu validei e o que foi verificado por execução. Na entrega inicial, não houve chamadas a modelos de IA reais dentro do produto: o Gemini real não foi exercitado; os fluxos de IA rodaram com o provider mock.
 
 ## 1. Prompt principal
 
@@ -34,7 +34,7 @@ Registro porque mostram que os testes pegaram erros reais, e não só confirmara
 | Leitura inconsistente possível entre ingestão e auditoria do mesmo contrato | Revisão crítica da IA | A auditoria passou a compartilhar o lock por contrato (commit `fix(audit)`); teste concorrente adicionado |
 | Mensagem de sucesso sumia após aprovar uma extração (o formulário desmonta) | Verificação da UI em Chrome headless | Exibição do revisor, decisão e comentário em cada extração |
 
-## 4. Verificações executadas (não estimadas)
+## 4. Verificações executadas na entrega inicial (não estimadas)
 
 Comandos executados no ambiente da sessão; os números são os que os comandos imprimiram:
 
@@ -62,6 +62,36 @@ O que aconteceu:
 - A descrição dos eventos na linha do tempo passou a usar datas e valores no formato brasileiro.
 - **Decisões**: pedi que a IA recomendasse a melhor opção nas premissas financeiras em aberto. Ela reavaliou as sete premissas e recomendou mantê-las. O ponto mais discutível era o aditivo sem data: ignorá-lo até haver data geraria falsos "teto excedido" para um aditivo que o mestre declara existir. **Decidi adotar todas como decisões do projeto**, conforme registrado em DECISIONS.md.
 
-## 6. Ajustes manuais
+## 6. Terceira rodada — revisão crítica e robustez (18/12/2026)
 
-Até esta versão, **não fiz alterações manuais no código** gerado; minha atuação foi definir o prompt, o escopo, a identidade dos commits e acompanhar as entregas. Se eu ajustar algo depois desta entrega, registro aqui, com o commit correspondente.
+Depois da entrega inicial, solicitei uma revisão do repositório contra o enunciado original. Pedi que fossem corrigidas as lacunas identificadas, com atenção à consistência do saldo, às versões contratuais e à concorrência, e que minhas decisões fossem registradas em primeira pessoa.
+
+> consegue fazer isso para mim? essa correção e melhoria, principalmente mostrando em primeira pessoa nos ajustes manuais do prompts.md que tomei decisoes?
+
+Usei o ChatGPT como apoio nesta revisão. A avaliação identificou quatro riscos prioritários: perder o histórico na sequência A → B → A; permitir que chamadas concorrentes ultrapassassem a quota do assistente; aplicar duas vezes o mesmo instrumento jurídico; e associar o maior excesso de saldo à versão incorreta do contrato. Solicitei correções no código, na migration, na interface de revisão e nos testes de regressão.
+
+## 7. Ajustes manuais e decisões que tomei
+
+Minha atuação foi orientar a revisão, definir prioridades e aprovar explicitamente as decisões abaixo após a apresentação das alternativas. Mantive o cálculo financeiro fora da IA: minha escolha foi tratar consistência e rastreabilidade como requisitos, não como detalhes de implementação.
+
+| Decisão que aprovei | Por que tomei essa decisão | Ajuste implementado com apoio de IA |
+|---|---|---|
+| **Decidi preservar todas as versões históricas observadas e não apenas hashes distintos.** | Um registro que volta ao valor anterior é uma nova ocorrência no tempo. Sem isso eu perderia a capacidade de explicar uma auditoria passada. | Migration 004 remove a unicidade histórica por hash, preserva a unicidade corrente, e a consulta `knownAt` usa o snapshot do mestre, LPU, medições e eventos da época. |
+| **Decidi exigir conciliação explícita pelo revisor quando um aditivo coincide com o dado mestre.** | O mesmo valor não prova identidade jurídica. Prefiro exigir uma decisão justificada do que aumentar o teto duas vezes ou descartar um aditivo legítimo. | O Jurídico identifica o slot mestre correspondente ou declara que é outro instrumento. O vínculo preserva os dois fatos e dá precedência ao instrumento aprovado, com trilha no audit log. |
+| **Decidi impedir a aplicação repetida de eventos jurídicos equivalentes já aprovados.** | Um botão desabilitado na interface não protege contra requisições paralelas. A decisão precisa ser verificada no backend, no instante da aprovação. | Revalidação semântica sob lock por contrato, inclusive entre documentos distintos. A aprovação e a reauditoria são persistidas na mesma transação; se a auditoria falhar, a decisão não fica parcialmente aplicada. |
+| **Decidi reservar o orçamento de IA atomicamente no PostgreSQL.** | A checagem seguida de inserção fora de uma transação permitia exceder a quota com requisições simultâneas. Não quero trocar previsibilidade financeira por concorrência irrestrita. | Advisory lock por usuário + contagem e inserção na mesma transação; libero o lock antes do streaming. O motor determinístico continua disponível mesmo quando a IA retorna HTTP 429. |
+
+Também solicitei que a memória de cálculo demonstrasse o excesso efetivamente observado, com a versão contratual aplicável naquele movimento. A revisão ajustou o motor para separar o primeiro cruzamento do teto do maior excesso (inclusive quando um aditivo altera o teto e um estorno reduz o consumo). Optei por manter a premissa de emissão da NF para consumo do teto e competência da execução para preço e vigência do serviço.
+
+**Transparência sobre os ajustes manuais:** minha intervenção nesta rodada foi a definição das prioridades, a solicitação das correções e a aprovação das quatro decisões de engenharia. A implementação, a escrita dos testes e a execução local foram assistidas por IA. Não reivindico ter digitado manualmente código que não editei, nem ter executado pessoalmente verificações que foram executadas no ambiente assistido. O objetivo deste registro é permitir que eu defenda as escolhas, os trade-offs e os resultados, com evidências no repositório.
+
+## 8. Validação da terceira rodada
+
+Solicitei a execução real dos comandos, sem estimativas de sucesso. Os resultados obtidos na revisão foram:
+
+- `npm test -w apps/api`: **62 testes unitários + 59 testes de integração/e2e = 121 passando**, com PostgreSQL 16.16 real e provider de IA mock.
+- Nove novos casos de regressão: valor igual com data jurídica distinta, evento futuro, excesso máximo com mudança de teto e estorno, histórico A → B → A, aprovações concorrentes, conciliação de aditivo, quota de IA em paralelo, rollback da aprovação com falha da auditoria e reconstrução histórica de revisões.
+- `npm run lint`, `npm run typecheck` e `npm run build`: API e web validadas.
+- OpenAPI regenerado com o novo comando de conciliação.
+
+Não repeti nesta rodada o smoke test de Docker Compose ou a contagem de páginas em PDF; também não medi novamente a cobertura nem executei o Gemini real. Os números da seção 4 pertencem à entrega inicial. A migration não consegue recuperar versões já perdidas antes da primeira observação ou conciliar automaticamente instrumentos históricos sem identificação confiável.

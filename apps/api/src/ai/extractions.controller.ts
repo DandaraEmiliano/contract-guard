@@ -9,7 +9,7 @@ import { ZodValidationPipe } from '../shared/zod-validation.pipe';
 import { ExtractionService } from './extraction.service';
 
 const reviewSchema = z.discriminatedUnion('decision', [
-  z.object({ decision: z.literal('APPROVE'), approvedIndexes: z.array(z.number().int().min(0)).min(1).max(50), comment: z.string().trim().max(2000).optional() }),
+  z.object({ decision: z.literal('APPROVE'), approvedIndexes: z.array(z.number().int().min(0)).min(1).max(50), resolutions: z.array(z.object({ index: z.number().int().min(0), masterEventId: z.uuid().nullable() })).max(50).optional(), comment: z.string().trim().max(2000).optional() }),
   z.object({ decision: z.literal('REJECT'), comment: z.string().trim().min(5).max(2000) }),
 ]);
 
@@ -35,6 +35,7 @@ export class ExtractionsController {
       decision: body.decision,
       approvedIndexes: body.decision === 'APPROVE' ? body.approvedIndexes : [],
       comment: body.comment,
+      resolutions: body.decision === 'APPROVE' ? body.resolutions : undefined,
     });
   }
 }

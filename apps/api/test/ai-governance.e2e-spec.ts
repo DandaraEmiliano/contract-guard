@@ -64,6 +64,82 @@ describe('AI governance: extraction, human review, resilience and streaming (HTT
     expect(log.map((l) => l.action)).toEqual(['AI_EXTRACTION_APPROVED', 'AI_EXTRACTION_REJECTED']);
   });
 
+  it('rejects simultaneous approvals of equivalent clauses from distinct documents', async () => {
+    const id = await t.contractId('CT-1002');
+    const h = await as(USERS.sulLegal);
+    await t.http().post(`/contracts/${id}/extractions`).set(h).expect(200);
+    const list = await extractions(id, USERS.sulLegal);
+    const results = await Promise.all(list.map((x) =>
+      t.http().post(`/extractions/${x.id}/review`).set(h).send({ decision: 'APPROVE', approvedIndexes: [0] }),
+    ));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const [row] = await t.db.query<{ n: string }>('SELECT count(*) AS n FROM core.legal_events WHERE contract_id = $1', [id]);
+    expect(row?.n).toBe('1');
+  });
+
+  it('rolls back the human decision and legal facts when re-audit fails', async () => {
+    const id = await t.contractId('CT-1002');
+    const h = await as(USERS.sulLegal);
+    await t.http().post(`/contracts/${id}/extractions`).set(h).expect(200);
+    const ged = (await extractions(id, USERS.sulLegal)).find((x) => x.file_name === 'ct1002_suspensao.pdf')!;
+    const { AuditService } = await import('../src/audit/audit.service');
+    const spy = jest.spyOn(t.app.get(AuditService), 'runLocked').mockRejectedValueOnce(new Error('simulated audit failure'));
+    try {
+      await t.http().post(`/extractions/${ged.id}/review`).set(h).send({ decision: 'APPROVE', approvedIndexes: [0] }).expect(500);
+      const [row] = await t.db.query<{ status: string; events: string; reviews: string }>(
+        `SELECT x.status, (SELECT count(*) FROM core.legal_events WHERE extraction_id = x.id) AS events,
+         (SELECT count(*) FROM core.extraction_reviews WHERE extraction_id = x.id) AS reviews FROM core.ai_extractions x WHERE x.id = $1`,
+        [ged.id],
+      );
+      expect(row).toEqual({ status: 'PENDING_REVIEW', events: '0', reviews: '0' });
+    } finally {
+      spy.mockRestore();
+    }
+    await t.http().post(`/extractions/${ged.id}/review`).set(h).send({ decision: 'APPROVE', approvedIndexes: [0] }).expect(200);
+  });
+
+  it('reconstructs pending legal review counts before and after a decision', async () => {
+    const id = await t.contractId('CT-1002');
+    const h = await as(USERS.sulLegal);
+    await t.http().post(`/contracts/${id}/extractions`).set(h).expect(200);
+    const pendingAt = new Date();
+    const list = await extractions(id, USERS.sulLegal);
+    await new Promise((r) => setTimeout(r, 10));
+    await t.http().post(`/extractions/${list[0]!.id}/review`).set(h).send({ decision: 'REJECT', comment: 'Cláusula não aplicável.' }).expect(200);
+    const { ContractsRepository } = await import('../src/contracts/contracts.repository');
+    const repo = t.app.get(ContractsRepository);
+    expect((await repo.loadAuditInput(t.db.pool, id, pendingAt))?.pendingLegalReviews).toBe(2);
+    expect((await repo.loadAuditInput(t.db.pool, id))?.pendingLegalReviews).toBe(1);
+  });
+
+  it('requires explicit master reconciliation and counts a dated amendment once across reingestion', async () => {
+    const id = await t.contractId('CT-1001');
+    const h = await as(USERS.sulLegal);
+    await t.http().post(`/contracts/${id}/extractions`).set(h).expect(200);
+    const ged = (await extractions(id, USERS.sulLegal)).find((x) => x.file_name === 'ct1001_aditivo01.pdf')!;
+    const masterId = ged.proposals[0]?.checks.possibleDuplicateOf;
+    expect(masterId).toBeTruthy();
+    const before = new Date().toISOString();
+    await new Promise((r) => setTimeout(r, 10));
+    await t.http().post(`/extractions/${ged.id}/review`).set(h).send({ decision: 'APPROVE', approvedIndexes: [0] }).expect(400);
+    await t.http().post(`/extractions/${ged.id}/review`).set(h).send({
+      decision: 'APPROVE', approvedIndexes: [0], resolutions: [{ index: 0, masterEventId: masterId }],
+      comment: 'Conferi que o aditivo 1 do GED corresponde ao valor do mestre.',
+    }).expect(200);
+    const earlier = await t.http().get(`/contracts/${id}/state?competence=2025-03-01&knownAt=${encodeURIComponent(before)}`).set(h).expect(200);
+    expect(earlier.body.ceiling).toBe('550000.00');
+    const beforeEffect = await t.http().get(`/contracts/${id}/state?competence=2025-03-01`).set(h).expect(200);
+    expect(beforeEffect.body.ceiling).toBe('500000.00');
+    const effect = await t.http().get(`/contracts/${id}/state?competence=2025-04-01`).set(h).expect(200);
+    expect(effect.body.ceiling).toBe('550000.00');
+    const { IngestionService } = await import('../src/ingestion/ingestion.service');
+    expect((await t.app.get(IngestionService).run()).stats.contractsChanged).toBe(0);
+    const reread = await t.http().get(`/contracts/${id}/state?competence=2025-04-01`).set(h).expect(200);
+    expect(reread.body.ceiling).toBe('550000.00');
+    const [row] = await t.db.query<{ n: string }>("SELECT count(*) AS n FROM core.legal_events WHERE contract_id = $1 AND event_type = 'FINANCIAL_AMENDMENT'", [id]);
+    expect(row?.n).toBe('2'); // both primary facts retained; read model selects the reconciled instrument
+  });
+
   it('early termination approved by a human turns post-cutoff work into an exception, keeping residual billing valid', async () => {
     const id = await t.contractId('CT-2001');
     await t.http().post(`/contracts/${id}/extractions`).set(await as(USERS.sudesteLegal)).expect(200);
@@ -195,6 +271,19 @@ describe('AI governance: extraction, human review, resilience and streaming (HTT
       await t.http().get(`/contracts/${id}`).set(h).expect(200);
       // Budget is per user: another auditor of the same Regional is unaffected.
       await t.http().post(`/contracts/${id}/ask`).set(await as(USERS.sulLegal)).send({ question: 'Qual a vigência?' }).expect(200);
+    });
+
+    it('atomically reserves the hourly budget for parallel Q&A requests', async () => {
+      const id = await t.contractId('CT-1001');
+      const h = await as(USERS.sulAuditor);
+      const results = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+        t.http().post(`/contracts/${id}/ask`).set(h).send({ question: `Pergunta concorrente ${i}` }),
+      ));
+      expect(results.filter((r) => r.status === 200)).toHaveLength(5);
+      expect(results.filter((r) => r.status === 429)).toHaveLength(7);
+      const [row] = await t.db.query<{ n: string }>('SELECT count(*) AS n FROM core.ai_interactions');
+      expect(row?.n).toBe('5');
+      expect(t.llm.calls).toBe(5);
     });
 
     it('serves deterministic data immediately while a slow AI stream is in flight', async () => {

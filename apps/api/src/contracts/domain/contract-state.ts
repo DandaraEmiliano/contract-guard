@@ -44,23 +44,24 @@ export function resolveContractState(
   competence: LocalDate,
 ): ContractState {
   const ordered = sortEvents(events);
+  const applied = ordered.filter((e) => e.effectiveFrom <= competence);
 
   // Extensions overwrite each other (latest effective wins), mirroring how the
   // upstream column is overwritten — but here every version is kept as an event.
   let endDate = contract.originalEndDate;
-  for (const event of ordered) {
+  for (const event of applied) {
     if (event.type === 'TERM_EXTENSION' && event.newEndDate) endDate = event.newEndDate;
   }
 
-  const terminations = ordered.filter((e) => e.type === 'EARLY_TERMINATION');
+  const terminations = applied.filter((e) => e.type === 'EARLY_TERMINATION');
   const terminationCutoff = terminations.reduce<LocalDate | null>(
     (acc, e) => (acc === null ? e.effectiveFrom : minDate(acc, e.effectiveFrom)),
     null,
   );
   if (terminationCutoff) endDate = minDate(endDate, terminationCutoff);
 
-  const ceiling = ordered
-    .filter((e) => e.type === 'FINANCIAL_AMENDMENT' && e.amount && e.effectiveFrom <= competence)
+  const ceiling = applied
+    .filter((e) => e.type === 'FINANCIAL_AMENDMENT' && e.amount)
     .reduce((acc, e) => acc.plus(e.amount ?? ZERO), contract.initialCeiling);
 
   const activeSuspension =
@@ -73,7 +74,6 @@ export function resolveContractState(
   else if (activeSuspension) status = 'SUSPENDED';
   else status = 'IN_FORCE';
 
-  const applied = ordered.filter((e) => e.effectiveFrom <= competence);
   return {
     competence,
     status,
