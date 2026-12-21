@@ -50,9 +50,9 @@ Não executado: chamadas reais ao Gemini (sem credenciais).
 
 ## 5. Segunda rodada: Docker, imagens e decisões
 
-Prompt enviado depois da primeira entrega:
+Resumo do pedido enviado depois da primeira entrega (não é uma transcrição literal):
 
-> abri o docker teste o que precisa ser testado e atualize a doc, também coloque no readme uma imagem da interface, e decida o melhor e coloque que eu decidi
+> Solicitei que fossem executados os testes pertinentes ao Docker, atualizada a documentação e incluída uma imagem da interface no README. Pedi também recomendações sobre as decisões de engenharia e que o registro dessas escolhas fosse redigido em primeira pessoa.
 
 O que aconteceu:
 
