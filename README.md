@@ -84,8 +84,10 @@ Os testes de integração recriam o schema a partir das migrations reais a cada 
 
 ## Modo mock e Gemini real
 
+O desafio permite explicitamente o modo mock: não é necessário obter ou compartilhar uma chave para reproduzir a entrega. Use o mock para a avaliação local e mantenha qualquer credencial real apenas no ambiente autorizado, fora do Git.
+
 - **Mock (padrão, `AI_PROVIDER=mock`)**: roda offline e sem credenciais. Ele lê apenas o bloco do documento enviado no prompt, e a sua saída passa pela **mesma** validação, dedup e revisão humana do Gemini. Ele também simula de 5 a 6 s de latência no streaming (`MOCK_AI_LATENCY_*`).
-- **Gemini via Vertex AI (recomendado)**: `AI_PROVIDER=gemini`, `GOOGLE_CLOUD_PROJECT=<projeto>`, `GOOGLE_CLOUD_LOCATION=us-central1`, com credenciais ADC (`gcloud auth application-default login` local, ou a conta de serviço do Cloud Run com `roles/aiplatform.user`).
+- **Gemini via Vertex AI (recomendado)**: `AI_PROVIDER=gemini`, `GOOGLE_CLOUD_PROJECT=<projeto>`, `GOOGLE_CLOUD_LOCATION=us` (multirregião dos EUA, compatível com o modelo padrão; consulte as [regiões disponíveis no Vertex AI](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/locations)), com credenciais ADC (`gcloud auth application-default login` local, ou a conta de serviço do Cloud Run com `roles/aiplatform.user`).
 - **Gemini API key**: `AI_PROVIDER=gemini`, `GEMINI_API_KEY=<chave>` e `GOOGLE_CLOUD_PROJECT` vazio.
 - Modelo: `GEMINI_MODEL` (padrão `gemini-3.8-flash`; o `gemini-2.5-flash` foi aposentado no Vertex AI). Também é possível configurar timeout, tentativas, backoff, limite de tokens e limite por usuário/hora no `.env`.
 
@@ -118,7 +120,7 @@ Histórico da entrega inicial (registro em PROMPTS.md):
 - `lint`, `typecheck` e `build` da API e do web; seed completo; fluxos do cockpit (login, dashboard, workspace, streaming da minuta, aprovação jurídica, Q&A) exercitados em Chrome headless.
 - **Docker Compose de ponta a ponta no GitHub Actions** (job `Docker Compose smoke test`): o stack sobe do zero e as 11 verificações do `scripts/compose-smoke.sh` passam. O Q&A em streaming levou 6 s com a latência simulada. Esse teste encontrou um bug real: o healthcheck usava `localhost`, que no Alpine resolve para IPv6 enquanto a API escuta em IPv4. Corrigi usando `127.0.0.1`.
 
-**Revisão de robustez:** novos testes exercitam versões A → B → A, vigência futura, aprovação concorrente, conciliação jurídica, rollback da aprovação e reserva de limite de IA em paralelo. A memória do excesso de teto usa o pico real e sua versão, preservando o primeiro cruzamento. Os resultados medidos da revisão constam no PROMPTS.md.
+**Revisão de robustez:** novos testes exercitam versões A → B → A, vigência futura, aprovação concorrente, conciliação jurídica, rollback da aprovação e reserva de limite de IA em paralelo. A memória do excesso de teto usa o pico real e sua versão, preservando o primeiro cruzamento. A terceira rodada validou 121 testes (62 unitários e 59 de integração/e2e). O [CI da main](https://github.com/DandaraEmiliano/contract-guard/actions/runs/50416074642) confirmou também o smoke test do Docker Compose e as imagens. A revisão da configuração de IA acrescentou cinco testes unitários, elevando a suíte unitária para 67 testes passando; o histórico e os limites de validação constam no [PROMPTS.md](PROMPTS.md).
 
 Não validado aqui:
 

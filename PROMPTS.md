@@ -50,9 +50,9 @@ Não executado: chamadas reais ao Gemini (sem credenciais).
 
 ## 5. Segunda rodada: Docker, imagens e decisões
 
-Prompt enviado depois da primeira entrega:
+Resumo do pedido enviado depois da primeira entrega (não é uma transcrição literal):
 
-> abri o docker teste o que precisa ser testado e atualize a doc, também coloque no readme uma imagem da interface, e decida o melhor e coloque que eu decidi
+> Solicitei que fossem executados os testes pertinentes ao Docker, atualizada a documentação e incluída uma imagem da interface no README. Pedi também recomendações sobre as decisões de engenharia e que o registro dessas escolhas fosse redigido em primeira pessoa.
 
 O que aconteceu:
 
@@ -95,3 +95,11 @@ Solicitei a execução real dos comandos, sem estimativas de sucesso. Os resulta
 - OpenAPI regenerado com o novo comando de conciliação.
 
 Não repeti nesta rodada o smoke test de Docker Compose ou a contagem de páginas em PDF; também não medi novamente a cobertura nem executei o Gemini real. Os números da seção 4 pertencem à entrega inicial. A migration não consegue recuperar versões já perdidas antes da primeira observação ou conciliar automaticamente instrumentos históricos sem identificação confiável.
+
+## 9. Revisão de configuração do Gemini
+
+Solicitei uma última conferência sobre a necessidade da chave do Gemini para atender integralmente ao desafio. O enunciado permite explicitamente a configuração com chave real ou mock. A revisão preservou o mock como padrão, sem incluir credenciais no Git, e identificou uma incompatibilidade no endpoint padrão do Vertex AI: `us-central1` foi substituído por `us` (multirregião dos EUA), compatível com o modelo configurado segundo a [documentação de regiões do Vertex AI](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/locations). A configuração continua substituível via ambiente conforme a política de implantação.
+
+Foram adicionados cinco testes unitários de configuração: mock sem credenciais, Gemini API key, Vertex AI com endpoint padrão, configuração de região alternativa e rejeição do modo real sem credenciais. A suíte unitária passou com **67 testes**. Esses testes não fazem chamadas externas nem comprovam a qualidade da extração com o modelo real.
+
+Após a integração da terceira rodada na `main`, o [GitHub Actions](https://github.com/DandaraEmiliano/contract-guard/actions/runs/50416074642) concluiu com sucesso o pipeline de qualidade, o smoke test do Docker Compose e a construção das imagens. A cobertura e as chamadas externas ao Gemini não foram reavaliadas.

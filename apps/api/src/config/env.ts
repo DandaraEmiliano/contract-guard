@@ -24,7 +24,7 @@ const envSchema = z
     GEMINI_MODEL: z.string().default('gemini-3.8-flash'),
     GEMINI_API_KEY: z.string().optional(),
     GOOGLE_CLOUD_PROJECT: z.string().optional(),
-    GOOGLE_CLOUD_LOCATION: z.string().default('us-central1'),
+    GOOGLE_CLOUD_LOCATION: z.string().default('us'),
   })
   .superRefine((env, ctx) => {
     if (env.AI_PROVIDER === 'gemini' && !env.GEMINI_API_KEY && !env.GOOGLE_CLOUD_PROJECT) {
